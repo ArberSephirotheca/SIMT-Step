@@ -1010,6 +1010,125 @@ static void emitNestedHelperCall(OpBuilder &b, Location loc, BuildState &st,
     emitNestedHelperCall(armB, loc, st, helper, helperArgs, depth + 1, maxDepth);
     b.setInsertionPointAfter(ifOp);
 }
+static OwningOpRef<ModuleOp> createExitPatternModule(MLIRContext &context,
+                                                    const GeneratorConfig &cfg) {
+    RNG rng(cfg.seed);
+    ExitPattern pattern = cfg.exitPattern;
+    if (pattern == ExitPattern::Random)
+        pattern = static_cast<ExitPattern>(static_cast<int>(ExitPattern::Break) +
+                                           cfg.seed % 5);
+    const char *names[] = {"break", "continue", "return", "helper-return", "loop-header"};
+    int groups = cfg.seed == 0 ? cfg.subgroupWidth : rng.pick(2, cfg.subgroupWidth);
+    int offset = cfg.seed == 0 ? 0 : rng.pick(0, groups - 1);
+    int threads = cfg.numThreads[0];
+    OpBuilder b(&context);
+    auto loc = b.getUnknownLoc();
+    auto module = ModuleOp::create(loc);
+    module->setAttr("fuzz.exit_pattern", b.getStringAttr(
+        names[static_cast<int>(pattern) - static_cast<int>(ExitPattern::Break)]));
+    module->setAttr("fuzz.exit_groups", b.getI32IntegerAttr(groups));
+    module->setAttr("fuzz.exit_offset", b.getI32IntegerAttr(offset));
+    module->setAttr("fuzz.output_size", b.getI64IntegerAttr(2 * threads));
+    b.setInsertionPointToEnd(module.getBody());
+    auto resource = simt::dialect::ResourceType::get(
+        &context, simt::dialect::MemorySpace::Global, b.getI32Type());
+    func::FuncOp helper;
+    if (pattern == ExitPattern::HelperReturn) {
+        helper = b.create<func::FuncOp>(loc, "exit_helper",
+            b.getFunctionType({b.getI32Type(), resource, b.getI32Type(), b.getI32Type()}, {}));
+        helper.addEntryBlock();
+    }
+    SmallVector<Type, 2> args{resource};
+    if (cfg.predicateBuffer)
+        args.push_back(resource);
+    auto main = b.create<func::FuncOp>(loc, "main", b.getFunctionType(args, {}));
+    main->setAttr("simt.num_threads", b.getI64ArrayAttr({threads, 1, 1}));
+    main->setAttr("simt.subgroup_width", b.getI64IntegerAttr(cfg.subgroupWidth));
+    b.setInsertionPointToStart(main.addEntryBlock());
+    Value tid = b.create<simt::dialect::DispatchThreadIdOp>(loc, b.getI32Type());
+    Value out = main.getArgument(0);
+    Value bound, target;
+    if (cfg.predicateBuffer) {
+        if (cfg.predicateValues) {
+            cfg.predicateValues->resize(threads + 1);
+            (*cfg.predicateValues)[0] = groups;
+            for (int t = 0; t < threads; ++t)
+                (*cfg.predicateValues)[t + 1] = (t % cfg.subgroupWidth + offset) % groups;
+        }
+        bound = b.create<simt::dialect::BufferLoadOp>(loc, main.getArgument(1), makeI32(b, loc, 0));
+        Value index = b.create<arith::AddIOp>(loc, tid, makeI32(b, loc, 1));
+        target = b.create<simt::dialect::BufferLoadOp>(loc, main.getArgument(1), index);
+    } else {
+        bound = makeI32(b, loc, groups);
+        Value sid = b.create<arith::RemSIOp>(loc, tid, makeI32(b, loc, cfg.subgroupWidth));
+        Value shifted = b.create<arith::AddIOp>(loc, sid, makeI32(b, loc, offset));
+        target = b.create<arith::RemSIOp>(loc, shifted, bound);
+    }
+    Value postIndex = b.create<arith::AddIOp>(loc, tid, makeI32(b, loc, threads));
+    b.create<simt::dialect::BufferStoreOp>(loc, out, postIndex, makeI32(b, loc, -1));
+    auto count = [&](OpBuilder &builder, Value buffer, Value index) {
+        Value result = builder.create<simt::dialect::WaveCountBitsOp>(
+            loc, builder.getI32Type(), makeBool(builder, loc, true));
+        builder.create<simt::dialect::BufferStoreOp>(loc, buffer, index, result);
+    };
+    OpBuilder bodyBuilder = b;
+    Value bodyTid = tid, bodyOut = out, bodyBound = bound, bodyTarget = target;
+    if (helper) {
+        b.create<func::CallOp>(loc, helper, ValueRange{tid, out, bound, target});
+        bodyBuilder.setInsertionPointToStart(&helper.getBody().front());
+        bodyTid = helper.getArgument(0);
+        bodyOut = helper.getArgument(1);
+        bodyBound = helper.getArgument(2);
+        bodyTarget = helper.getArgument(3);
+    }
+    Value zero = makeI32(bodyBuilder, loc, 0);
+    auto loop = bodyBuilder.create<simt::dialect::LoopOp>(loc,
+        TypeRange{b.getI32Type(), b.getI32Type()}, ValueRange{zero, zero});
+    auto *prep = new Block();
+    prep->addArguments({b.getI32Type(), b.getI32Type()}, {loc, loc});
+    loop.getPrepareRegion().push_back(prep);
+    auto *body = new Block();
+    body->addArguments({b.getI32Type(), b.getI32Type()}, {loc, loc});
+    loop.getBodyRegion().push_back(body);
+    OpBuilder pb(prep, prep->begin());
+    if (pattern == ExitPattern::LoopHeader)
+        count(pb, bodyOut, bodyTid);
+    Value condition = pb.create<arith::CmpIOp>(loc, arith::CmpIPredicate::slt,
+        prep->getArgument(1), pattern == ExitPattern::LoopHeader ? bodyTarget : bodyBound);
+    pb.create<simt::dialect::ConditionOp>(loc, condition, prep->getArguments());
+    OpBuilder bb(body, body->begin());
+    Value acc = body->getArgument(0), idx = body->getArgument(1);
+    Value next = bb.create<arith::AddIOp>(loc, idx, makeI32(bb, loc, 1));
+    if (pattern != ExitPattern::LoopHeader) {
+        Value selected = bb.create<arith::CmpIOp>(loc,
+            pattern == ExitPattern::Continue ? arith::CmpIPredicate::ne : arith::CmpIPredicate::eq,
+            idx, bodyTarget);
+        auto branch = bb.create<simt::dialect::IfOp>(loc, TypeRange{}, selected, true);
+        auto &thenBlock = branch.getThenRegion().front();
+        thenBlock.getTerminator()->erase();
+        OpBuilder tb(&thenBlock, thenBlock.end());
+        if (pattern == ExitPattern::Continue) {
+            tb.create<simt::dialect::ContinueOp>(loc, ValueRange{acc, next});
+            count(bb, bodyOut, bodyTid);
+        } else {
+            count(tb, bodyOut, bodyTid);
+            if (pattern == ExitPattern::Break)
+                tb.create<simt::dialect::BreakOp>(loc, ValueRange{acc, next});
+            else
+                tb.create<simt::dialect::ReturnOp>(loc);
+        }
+    }
+    bb.create<simt::dialect::YieldOp>(loc, ValueRange{acc, next});
+    if (helper)
+        bodyBuilder.create<func::ReturnOp>(loc);
+    else
+        b.setInsertionPointAfter(loop);
+    // This observes reconvergence after break/continue or a helper's early return.
+    count(b, out, postIndex);
+    b.create<func::ReturnOp>(loc);
+    return module;
+}
+
 } // namespace
 
 mlir::OwningOpRef<mlir::ModuleOp>
@@ -1280,6 +1399,8 @@ createRandomizedModule(mlir::MLIRContext &context,
 mlir::OwningOpRef<mlir::ModuleOp>
 createRicherRandomModule(mlir::MLIRContext &context,
                          const GeneratorConfig &cfg) {
+    if (cfg.exitPattern != ExitPattern::None)
+        return createExitPatternModule(context, cfg);
     RNG rng(cfg.seed == 0 ? 1 : cfg.seed);
 
     ModuleOp module = ModuleOp::create(UnknownLoc::get(&context));

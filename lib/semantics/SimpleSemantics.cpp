@@ -145,6 +145,9 @@ auto SimpleSemantics::evalOperation(mlir::Operation *op,
     if (auto retOp = llvm::dyn_cast<mlir::func::ReturnOp>(op))
         return handleReturnOp(retOp);
 
+    if (llvm::isa<simt::dialect::ReturnOp>(op))
+        return StepType::halt();
+
     return handleUnknown(op);
 }
 

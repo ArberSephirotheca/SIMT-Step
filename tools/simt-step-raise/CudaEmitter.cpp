@@ -165,9 +165,7 @@ struct CudaEmitter {
             }
             if (auto br = dyn_cast<simt::dialect::BreakOp>(op)) {
                 (void)br;
-                emitIndent();
-                os << "break;\n";
-                return success();
+                return emitOp(&op);
             }
             if (failed(emitOp(&op)))
                 return failure();
@@ -474,10 +472,37 @@ struct CudaEmitter {
                << emitExpr(op) << ";\n";
             return success();
         }
-        if (auto br = dyn_cast<simt::dialect::BreakOp>(op)) {
-            (void)br;
+        if (isa<simt::dialect::BreakOp, simt::dialect::ContinueOp>(op)) {
+            bool isBreak = isa<simt::dialect::BreakOp>(op);
+            Operation *target = op->getParentOp();
+            while (target && !isa<simt::dialect::LoopOp>(target) &&
+                   !(isBreak && isa<simt::dialect::SwitchOp>(target)))
+                target = target->getParentOp();
+            if (!target)
+                return failure();
+            if (auto loop = dyn_cast<simt::dialect::LoopOp>(target)) {
+                auto &body = loop.getBodyRegion().front();
+                if (op->getNumOperands() != body.getNumArguments())
+                    return failure();
+                std::vector<std::string> values;
+                for (Value value : op->getOperands()) {
+                    values.push_back(makeTmp());
+                    emitIndent();
+                    os << emitType(value.getType()) << " " << values.back()
+                       << " = " << get(value) << ";\n";
+                }
+                for (unsigned i = 0; i < values.size(); ++i) {
+                    emitIndent();
+                    os << get(body.getArgument(i)) << " = " << values[i] << ";\n";
+                }
+            }
             emitIndent();
-            os << "break;\n";
+            os << (isBreak ? "break;\n" : "continue;\n");
+            return success();
+        }
+        if (isa<simt::dialect::ReturnOp>(op)) {
+            emitIndent();
+            os << "return;\n";
             return success();
         }
         if (auto ifOp = dyn_cast<simt::dialect::IfOp>(op))

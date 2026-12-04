@@ -163,7 +163,7 @@ LogicalResult BaseRaiser::emitOp(mlir::Operation* op){
             // simt_step Operations
             DispatchThreadIdOp, BufferLoadOp, BufferStoreOp,
             BufferAtomicAddOp, IfOp, YieldOp, LoopOp, ConditionOp,
-            BreakOp, ContinueOp, SwitchOp, WaveCountBitsOp,
+            BreakOp, ContinueOp, simt::dialect::ReturnOp, SwitchOp, WaveCountBitsOp,
             LaneIdOp, SubgroupIdOp, WaveAllOp, WaveAnyOp,
             GroupIdOp, GroupThreadIdOp, GroupIndexOp,
             WmmaFillOp, WmmaPoisonOp, WmmaLoadMatrixOp, WmmaMmaOp,
@@ -263,6 +263,11 @@ LogicalResult BaseRaiser::printOp(func::ReturnOp& op){
         assert(op->getNumOperands() == 1);
         os << " " << getValueName(op->getOperand(0));
     }
+    return success();
+}
+
+LogicalResult BaseRaiser::printOp(simt::dialect::ReturnOp&){
+    os << "return";
     return success();
 }
 

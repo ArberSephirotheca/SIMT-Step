@@ -171,6 +171,7 @@ namespace simt::test_raiser {
             LogicalResult emitBlock(Block& block);
 
             LogicalResult printOp(func::ReturnOp& op);
+            LogicalResult printOp(simt::dialect::ReturnOp& op);
             LogicalResult printOp(mlir::ModuleOp& op);
             LogicalResult printOp(arith::ConstantOp& op);
             LogicalResult printOp(arith::CmpIOp& op);

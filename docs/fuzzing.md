@@ -31,6 +31,77 @@ Outputs:
 - `fuzz-tests/test_XXX_seed_YYY.yaml` (only with `--predicate-buffer`)
 - `fuzz-tests/manifest.jsonl` (append-only log of what was generated)
 
+## Conditional exits and loop-header collectives
+
+The original `--break-continue-rate` chooses an unconditional loop-body
+terminator at generation time. It does not generate a conditional exit where
+some threads leave an iteration while other threads continue. Use the opt-in
+`--exit-pattern` mode to cover these missing shapes:
+
+| Pattern | Generated behavior |
+| --- | --- |
+| `break` | Count participants inside `if (iteration == target)`, then break. |
+| `continue` | Continue when `iteration != target`; count the threads remaining in that iteration. |
+| `return` | Count participants inside the conditional, then return from the kernel. |
+| `helper-return` | Return conditionally from a helper, then count participants back in the caller. |
+| `loop-header` | Count participants in the loop prepare region before testing a thread-dependent bound. |
+
+Generate a separate corpus alongside the existing three suites:
+
+```sh
+python3 tools/simt-step-fuzz/generate_tests.py \
+  --exit-pattern=random --count=100 --max-attempts=100 \
+  --lanes=32 --subgroup-width=32 --out-dir=fuzz-tests-exits
+```
+
+`random` cycles through the five shapes using `seed % 5`, and randomizes the
+number of exit groups and their offset. Use consecutive seeds to cover every
+shape. Explicit patterns with seed zero give one thread per exit iteration:
+
+```sh
+build/tools/simt-step-fuzz/simt-step-fuzz \
+  --exit-pattern=break --seed=0 --lanes=32 --subgroup-width=32 \
+  --print-ir --predicate-yaml=build/exit-break.yaml
+```
+
+Each test is bounded and writes only thread-owned output slots. For `N` threads,
+`arg0[0..N-1]` records the count in the exit path (or the last loop-header count),
+and `arg0[N..2N-1]` records the count after the loop or helper call. The latter
+must remain `-1` for the kernel-return pattern. The predicate buffer stores the
+loop bound followed by one target iteration per thread; the YAML also sizes
+the output buffer. For seed zero, exit counts are one, header counts decrease
+as threads leave, and the post-loop/call counts include every thread in the
+subgroup.
+
+The corpus builder enables `--collective-cf`, predicate buffers, and buffer
+comparison across interpreter schedules for this mode. For a direct interpreter
+run, pass `--run --collective-cf --oracle-check-buffers`. The check is supplemented
+by regression tests against independently calculated counts, not just agreement
+between schedules. Nested void returns use `simt_step.return`, since MLIR's
+`func.return` cannot appear directly inside a structured branch.
+
+These probes intentionally contain partial-participation operations, so
+`--uniform-subgroup-only` is rejected. They contain no switches and can be used
+to supplement both unrestricted and switch-restricted suites, but not the
+full-warp-only suite. They are seeded templates, not arbitrary combinations of
+all control-flow constructs; the original generation options do not customize
+their structure. The original generation logic and archived corpora are
+unchanged; the corpus script now defaults to one 32-thread subgroup.
+Source shape still matters: a backend may lower these templates differently
+from a hand-written minimal reproducer, so retain the latter as well.
+
+CUDA, HIP, Metal, HLSL, and GLSL test raisers accept the new patterns. Build and
+run the CPU-side regression checks with:
+
+```sh
+cmake --build build --target simt-step-fuzz simt-step-runner simt-step-test-raiser
+ctest --test-dir build -R fuzz_exit_patterns --output-on-failure
+```
+
+These checks validate the oracle and source emission; they do not run GPU
+compilers or establish hardware conformance. Run the generated corpus through
+the existing backend harnesses to measure that separately.
+
 ## Reproducing a single test
 
 With YAML (predicate buffer / prefill buffers):

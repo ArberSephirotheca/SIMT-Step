@@ -15,6 +15,7 @@
 #include <mlir/Dialect/Func/IR/FuncOps.h>
 #include <mlir/IR/BuiltinOps.h>
 #include <mlir/IR/DialectRegistry.h>
+#include <mlir/IR/Verifier.h>
 #include <mlir/Support/LogicalResult.h>
 
 #include <algorithm>
@@ -182,7 +183,8 @@ static void initPredicateBuffer(mlir::Value predArg,
 
 static bool writePredicateYaml(llvm::StringRef path,
                                unsigned argIndex,
-                               llvm::ArrayRef<int64_t> values) {
+                               llvm::ArrayRef<int64_t> values,
+                               int64_t outputSize = 0) {
     std::error_code ec;
     llvm::raw_fd_ostream os(path, ec, llvm::sys::fs::OF_Text);
     if (ec) {
@@ -191,6 +193,8 @@ static bool writePredicateYaml(llvm::StringRef path,
     }
 
     os << "buffers:\n";
+    if (outputSize > 0)
+        os << "  - buffer: arg0\n    size: " << outputSize << "\n    fill: 0\n";
     os << "  - buffer: arg" << argIndex << "\n";
     os << "    size: " << values.size() << "\n";
     os << "    fill: 0\n";
@@ -242,6 +246,17 @@ int main(int argc, char **argv) {
         llvm::cl::init(false));
     llvm::cl::opt<std::uint64_t> seedOpt("seed", llvm::cl::desc("Seed for RNG (0=deterministic)"),
                                          llvm::cl::init(0));
+    using simt::fuzz::ExitPattern;
+    llvm::cl::opt<ExitPattern> exitPattern(
+        "exit-pattern", llvm::cl::desc("Generate a seeded divergent-exit probe"),
+        llvm::cl::init(ExitPattern::None), llvm::cl::values(
+            clEnumValN(ExitPattern::None, "none", "Use the existing random generator"),
+            clEnumValN(ExitPattern::Random, "random", "Cycle all exit patterns by seed"),
+            clEnumValN(ExitPattern::Break, "break", "Collective before conditional break"),
+            clEnumValN(ExitPattern::Continue, "continue", "Conditional continue before collective"),
+            clEnumValN(ExitPattern::Return, "return", "Collective before conditional kernel return"),
+            clEnumValN(ExitPattern::HelperReturn, "helper-return", "Conditional helper return and caller collective"),
+            clEnumValN(ExitPattern::LoopHeader, "loop-header", "Collective before thread-dependent loop condition")));
     llvm::cl::opt<unsigned> trials(
         "trials",
         llvm::cl::desc("Number of randomized scheduling trials"),
@@ -332,6 +347,17 @@ int main(int argc, char **argv) {
         llvm::cl::init(""));
     llvm::cl::ParseCommandLineOptions(argc, argv, "simt-step fuzz driver\n");
 
+    if (exitPattern != ExitPattern::None) {
+        if (uniformSubgroupOnly) {
+            llvm::errs() << "error: --exit-pattern conflicts with --uniform-subgroup-only\n";
+            return 1;
+        }
+        if (numLanes < 2 || numLanes > 64 || subgroupWidth < 2 || subgroupWidth > 64) {
+            llvm::errs() << "error: exit patterns require 2..64 threads and subgroup width 2..64\n";
+            return 1;
+        }
+    }
+
     if (breakContinueRate > 1.0) {
         llvm::errs() << "error: --break-continue-rate must be <= 1.0\n";
         return 1;
@@ -374,6 +400,7 @@ int main(int argc, char **argv) {
     cfg.numThreads = {static_cast<std::int64_t>(numLanes), 1, 1};
     cfg.subgroupWidth = std::max<unsigned>(1, subgroupWidth);
     cfg.seed = seedOpt;
+    cfg.exitPattern = exitPattern;
     cfg.complexHelper = complexHelper || helperSubgroupIds;
     cfg.helperUsesSubgroupIds = helperSubgroupIds;
     cfg.noSubgroupOpsInSwitch = noSubgroupOpsInSwitch;
@@ -400,6 +427,8 @@ int main(int argc, char **argv) {
         llvm::errs() << "failed to build module\n";
         return 1;
     }
+    if (exitPattern != ExitPattern::None && failed(mlir::verify(*module)))
+        return 1;
 
     llvm::errs() << "[fuzz] module built.\n";
     llvm::errs().flush();
@@ -419,9 +448,12 @@ int main(int argc, char **argv) {
             llvm::errs() << "predicate buffer arg is not a resource\n";
             return 1;
         }
+        int64_t outputSize = 0;
+        if (auto size = (*module)->getAttrOfType<IntegerAttr>("fuzz.output_size"))
+            outputSize = size.getInt();
         if (!predicateYaml.empty() &&
             !writePredicateYaml(predicateYaml, cfg.predicateBufferArgIndex,
-                                predicateValues))
+                                predicateValues, outputSize))
             return 1;
     }
     if (dumpIR) {

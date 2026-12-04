@@ -10,10 +10,13 @@
 
 namespace simt::fuzz {
 
+enum class ExitPattern { None, Random, Break, Continue, Return, HelperReturn, LoopHeader };
+
 struct GeneratorConfig {
     std::array<std::int64_t, 3> numThreads{1, 1, 1};
     std::uint32_t subgroupWidth = 8;
     std::uint64_t seed = 0; // 0 = deterministic default
+    ExitPattern exitPattern = ExitPattern::None;
     std::uint32_t maxTripCount = 4;
     std::uint32_t minControlOps = 4;
     bool complexHelper = false;

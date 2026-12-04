@@ -26,9 +26,23 @@ def main():
         help="Output directory for generated MLIR tests",
     )
     parser.add_argument("--count", type=int, default=100, help="Number of tests")
-    parser.add_argument("--lanes", type=int, default=4, help="Lane count")
     parser.add_argument(
-        "--subgroup-width", type=int, default=8, help="Subgroup width"
+        "--exit-pattern",
+        choices=["none", "random", "break", "continue", "return", "helper-return", "loop-header"],
+        default="none",
+        help="Generate seeded exit probes instead of the original random templates",
+    )
+    parser.add_argument(
+        "--lanes",
+        type=int,
+        default=None,
+        help="Lane count (default: one target subgroup)",
+    )
+    parser.add_argument(
+        "--subgroup-width",
+        type=int,
+        default=32,
+        help="Target subgroup width",
     )
     parser.add_argument(
         "--trials",
@@ -171,6 +185,19 @@ def main():
     )
     args = parser.parse_args()
 
+    if args.lanes is None:
+        args.lanes = args.subgroup_width
+
+    if args.exit_pattern != "none":
+        if args.uniform_subgroup_only:
+            parser.error("--exit-pattern conflicts with --uniform-subgroup-only")
+        if not (2 <= args.lanes <= 64 and 2 <= args.subgroup_width <= 64):
+            parser.error("exit patterns require 2..64 threads and subgroup width 2..64")
+        if args.sync_cf:
+            parser.error("exit probes use --collective-cf, not --sync-cf")
+        args.collective_cf = True
+        args.predicate_buffer = True
+
     if args.profile is not None:
         if args.profile == "safe":
             rate_defaults = {
@@ -288,6 +315,8 @@ def main():
         parser.error(f"uniform subgroup validator not found: {validator_script}")
 
     def append_generation_options(cmd, predicate_yaml=None):
+        if args.exit_pattern != "none":
+            cmd.append(f"--exit-pattern={args.exit_pattern}")
         if args.break_continue_rate is not None:
             cmd.append(f"--break-continue-rate={args.break_continue_rate}")
         if args.complex_helper:
@@ -352,6 +381,8 @@ def main():
                 "--random-schedule",
             ]
             append_generation_options(validate_cmd)
+            if args.exit_pattern != "none":
+                validate_cmd.append("--oracle-check-buffers")
             if args.collective_cf:
                 validate_cmd.append("--collective-cf")
             if args.sync_cf:
@@ -431,6 +462,9 @@ def main():
             }
             if args.profile is not None:
                 record["profile"] = args.profile
+            if args.exit_pattern != "none":
+                record["exit_pattern"] = args.exit_pattern
+                record["oracle_check_buffers"] = True
             if args.break_continue_rate is not None:
                 record["break_continue_rate"] = args.break_continue_rate
             if args.complex_helper:

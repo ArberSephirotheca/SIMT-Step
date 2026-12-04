@@ -593,6 +593,7 @@ def SimtStep_IfOp : Op<SimtStep_Dialect, "if",
     `simt_step.yield` to forward per-lane values. When the `if` is nested
     inside a `simt_step.loop`, regions are also permitted to terminate with
     `simt_step.continue` or `simt_step.break`, allowing early loop exits.
+    A region may also terminate with `simt_step.return` to leave a void function.
   }];
 
   let arguments = (ins I1:$condition);
@@ -651,6 +652,11 @@ def SimtStep_ContinueOp : Op<SimtStep_Dialect, "continue",
     [Terminator]> {
   let summary = "Structured continue within simt.loop";
   let arguments = (ins Variadic<AnyType>:$results);
+  let hasVerifier = 1;
+}
+
+def SimtStep_ReturnOp : Op<SimtStep_Dialect, "return", [Terminator, ReturnLike]> {
+  let summary = "Return from a void function through nested SIMT regions";
   let hasVerifier = 1;
 }
 

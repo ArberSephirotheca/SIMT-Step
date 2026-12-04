@@ -418,7 +418,8 @@ public:
                     return *handled;
 
                 // Mark return as terminal for this lane so we don't resume parents.
-                if (auto retOp = llvm::dyn_cast<mlir::func::ReturnOp>(&*it)) {
+                if (llvm::isa<mlir::func::ReturnOp, simt::dialect::ReturnOp>(&*it)) {
+                    auto *retOp = &*it;
                     auto waveIt = state_.waves.find(wave);
                     if (waveIt != state_.waves.end()) {
                         auto &waveCtx = waveIt->second;
@@ -430,7 +431,7 @@ public:
                             laneCtx.callStack.pop_back();
                             if (auto *blockCtx = getBlock(waveCtx, key))
                                 blockCtx->activeMask &= ~(1ull << lane);
-                            if (frame.results.size() != retOp.getNumOperands())
+                            if (frame.results.size() != retOp->getNumOperands())
                                 llvm::report_fatal_error(
                                     "call return value count mismatch");
                             auto *callerBlockCtx = getBlock(waveCtx, frame.callerKey);
@@ -439,7 +440,7 @@ public:
                                     "call return missing caller block");
                             if (!frame.results.empty()) {
                                 auto valOrErr =
-                                    evaluateValue(waveCtx, key, retOp.getOperand(0),
+                                    evaluateValue(waveCtx, key, retOp->getOperand(0),
                                                   lane, ctx.activeMask, ctx.expectedMask);
                                 if (!valOrErr)
                                     llvm::report_fatal_error(
@@ -503,7 +504,7 @@ public:
                         std::uint64_t expectedMask =
                             ctx.expectedMask ? ctx.expectedMask : ctx.activeMask;
                         traceSink_->onReturn(wave, lane,
-                                             retOp.getNumOperands() > 0,
+                                             retOp->getNumOperands() > 0,
                                              ctx.activeMask, expectedMask,
                                              blockSeq, blockPtr, blockKind, blockIter);
                     }
@@ -3081,7 +3082,7 @@ private:
         }
         loopFrame.carried[lane].assign(nextCarried.begin(), nextCarried.end());
         std::uint32_t nextSeq =
-            loopFrame.laneNextSeq.try_emplace(lane, key.sequenceId + 2).first->second;
+            loopFrame.laneNextSeq.try_emplace(lane, bodyKey.sequenceId + 2).first->second;
 
         blockCtx->activeMask &= ~laneBit;
         blockCtx->completedMask |= laneBit;
@@ -4419,6 +4420,13 @@ private:
                 const DynamicBlockKey &currentKey =
                     laneCtx.currentBlock ? *laneCtx.currentBlock : item.block;
                 if (auto *blockCtx = getBlock(waveCtx, currentKey)) {
+                    // A return inside a branch or loop exits the function, not
+                    // just that region. Remove its pending parent continuations.
+                    if (laneCtx.hasReturned) {
+                        blockCtx->activeMask &= ~(1ull << item.lane);
+                        shrinkExpectedForLane(item.wave, waveCtx, item.lane);
+                        return llvm::Error::success();
+                    }
                     if (blockCtx->kind == DynamicBlockKind::IfThen ||
                         blockCtx->kind == DynamicBlockKind::IfElse ||
                         blockCtx->kind == DynamicBlockKind::SwitchCase ||
@@ -5506,7 +5514,7 @@ private:
                              WaveContext<ValueType, StepType> &waveCtx,
                              const DynamicBlockKey &childKey,
                              LaneId lane) {
-        if (waveCtx.mergeStack.empty())
+        if (waveCtx.lanes[lane].hasReturned || waveCtx.mergeStack.empty())
             return;
         std::uint64_t laneBit = 1ull << lane;
         for (auto it = waveCtx.mergeStack.rbegin();

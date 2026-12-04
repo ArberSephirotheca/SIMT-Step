@@ -378,12 +378,12 @@ mlir::LogicalResult IfOp::verify() {
     const bool isContinue = llvm::isa<simt::dialect::ContinueOp>(terminator);
     const bool isBreak = llvm::isa<simt::dialect::BreakOp>(terminator);
 
-    if (isYield)
+    if (isYield || llvm::isa<simt::dialect::ReturnOp>(terminator))
       return mlir::success();
     if ((isContinue || isBreak) && withinLoop)
       return mlir::success();
     return emitOpError()
-           << "region must terminate with simt_step.yield or, when nested in a "
+           << "region must terminate with simt_step.yield, simt_step.return or, when nested in a "
               "simt_step.loop, with simt_step.continue/simt_step.break";
   };
 
@@ -449,6 +449,13 @@ mlir::LogicalResult ContinueOp::verify() {
 
 mlir::LogicalResult BreakOp::verify() {
   return verifyLoopOrSwitchAncestor(getOperation(), "simt_step.break");
+}
+
+mlir::LogicalResult ReturnOp::verify() {
+  auto function = getOperation()->getParentOfType<mlir::func::FuncOp>();
+  if (!function || function.getFunctionType().getNumResults() != 0)
+    return emitOpError("requires an enclosing void function");
+  return mlir::success();
 }
 
 void BufferLoadOp::build(mlir::OpBuilder &builder, mlir::OperationState &state,
