@@ -34,6 +34,7 @@ def SimtStep_Dialect : Dialect {
 def SimtStep_IndependentTrait : NativeOpTrait<"SimtIndependent">;
 def SimtStep_SynchronizedTrait : NativeOpTrait<"SimtSynchronized">;
 def SimtStep_CollectiveTrait : NativeOpTrait<"SimtCollective">;
+def SimtStep_WaveTrait : NativeOpTrait<"SimtWave">;
 
 // Enum attributes -----------------------------------------------------------
 
@@ -66,6 +67,24 @@ def SimtStep_MemorySpace : I32EnumAttr<"MemorySpace",
 }
 def SimtStep_MemorySpaceEnumAttr
     : EnumAttr<SimtStep_Dialect, SimtStep_MemorySpace, "memspace">;
+
+def SimtStep_WmmaRole : I32EnumAttr<"WmmaRole", "WMMA fragment role",
+    [I32EnumAttrCase<"MatrixA", 0>,
+     I32EnumAttrCase<"MatrixB", 1>,
+     I32EnumAttrCase<"Accumulator", 2>]> {
+  let cppNamespace = "::simt::dialect";
+}
+def SimtStep_WmmaRoleEnumAttr
+    : EnumAttr<SimtStep_Dialect, SimtStep_WmmaRole, "wmma_role">;
+
+def SimtStep_WmmaLayout : I32EnumAttr<"WmmaLayout", "WMMA matrix layout",
+    [I32EnumAttrCase<"None", 0>,
+     I32EnumAttrCase<"RowMajor", 1>,
+     I32EnumAttrCase<"ColMajor", 2>]> {
+  let cppNamespace = "::simt::dialect";
+}
+def SimtStep_WmmaLayoutEnumAttr
+    : EnumAttr<SimtStep_Dialect, SimtStep_WmmaLayout, "wmma_layout">;
 
 // Types --------------------------------------------------------------------
 
@@ -100,9 +119,34 @@ def SimtStep_ResourceType : TypeDef<SimtStep_Dialect, "Resource"> {
   let genVerifyDecl = 1;
 }
 
+def SimtStep_WmmaFragmentType : TypeDef<SimtStep_Dialect, "WmmaFragment"> {
+  let mnemonic = "wmma_fragment";
+  let summary = "Warp-level matrix fragment";
+  let description = [{
+    Represents a WMMA fragment for the currently supported pedagogical slice:
+    - static `m x n x k` extents that are positive multiples of `8`
+    - `matrix_a` fragments with `f16` elements and `col_major` layout
+    - `matrix_b` fragments with `f16` elements and `row_major` layout
+    - `accumulator` fragments with `f32` elements and `none` layout
+  }];
+
+  let parameters = (ins EnumParameter<SimtStep_WmmaRole>:$role,
+                        "uint64_t":$m,
+                        "uint64_t":$n,
+                        "uint64_t":$k,
+                        TypeParameter<"mlir::Type", "element type">:$elementType,
+                        EnumParameter<SimtStep_WmmaLayout>:$layout);
+
+  let assemblyFormat = [{
+        `<` $role `,` $m `x` $n `x` $k `,` $elementType `,` $layout `>`
+  }];
+  let genVerifyDecl = 1;
+}
+
 // Minimal op examples ------------------------------------------------------
 
 def SimtStep_WaveAllOp : Op<SimtStep_Dialect, "wave_all"> {
+  let traits = [SimtStep_WaveTrait];
   let summary = "Wave-level logical AND over lane predicates";
   let description = [{
     Computes whether all active lanes evaluate the predicate to true. The final
@@ -117,6 +161,7 @@ def SimtStep_WaveAllOp : Op<SimtStep_Dialect, "wave_all"> {
 }
 
 def SimtStep_WaveAnyOp : Op<SimtStep_Dialect, "wave_any"> {
+  let traits = [SimtStep_WaveTrait];
   let summary = "Wave-level logical OR over lane predicates";
   let description = [{
     Computes whether any active lane evaluates the predicate to true. Returns a
@@ -130,6 +175,7 @@ def SimtStep_WaveAnyOp : Op<SimtStep_Dialect, "wave_any"> {
 }
 
 def SimtStep_WaveBallotOp : Op<SimtStep_Dialect, "wave_ballot"> {
+  let traits = [SimtStep_WaveTrait];
   let summary = "Wave-level ballot producing a bitmask of lanes with predicate true";
   let description = [{
     Produces an integer mask encoding which active lanes have the predicate set.
@@ -143,6 +189,7 @@ def SimtStep_WaveBallotOp : Op<SimtStep_Dialect, "wave_ballot"> {
 }
 
 def SimtStep_WaveCountBitsOp : Op<SimtStep_Dialect, "wave_count_bits"> {
+  let traits = [SimtStep_WaveTrait];
   let summary = "Wave-level population count of lanes with predicate true";
   let description = [{
     Counts the number of active lanes whose predicate evaluates to true.
@@ -152,6 +199,107 @@ def SimtStep_WaveCountBitsOp : Op<SimtStep_Dialect, "wave_count_bits"> {
   let arguments = (ins I1:$predicate);
   let results = (outs I32:$count);
   // let assemblyFormat = "$predicate attr-dict";
+}
+
+def SimtStep_WaveMmaOp : Op<SimtStep_Dialect, "wave_mma"> {
+  let traits = [SimtStep_WaveTrait];
+  let summary = "Pedagogical wave-level 2x2 matrix multiply-accumulate";
+  let description = [{
+    Fixed-shape subgroup matrix multiply-accumulate used to bootstrap
+    first-class MMA support in the dialect and interpreter.
+
+    The current semantics are intentionally narrow:
+    - exactly four participating lanes,
+    - each lane contributes three `f32` scalars `(a, b, acc)`,
+    - the four lanes are interpreted as a 2x2 tile in ascending lane order,
+    - the op returns one `f32` result per participating lane.
+
+    This is a temporary pedagogical form for validating collective MMA
+    semantics before introducing fragment types or backend-specific lowering.
+  }];
+
+  let arguments = (ins F32:$lhs, F32:$rhs, F32:$acc);
+  let results = (outs F32:$result);
+
+  let assemblyFormat = "`(` $lhs `,` $rhs `,` $acc `)` attr-dict";
+}
+
+def SimtStep_WmmaFillOp : Op<SimtStep_Dialect, "wmma_fill"> {
+  let traits = [SimtStep_WaveTrait];
+  let summary = "Collectively fill an accumulator fragment";
+  let description = [{
+    Collectively initializes every element of an accumulator fragment with the
+    supplied scalar value.
+  }];
+
+  let arguments = (ins F32:$value);
+  let results = (outs SimtStep_WmmaFragmentType:$fragment);
+
+  let hasVerifier = 1;
+}
+
+def SimtStep_WmmaPoisonOp : Op<SimtStep_Dialect, "wmma_poison"> {
+  let traits = [SimtStep_WaveTrait];
+  let summary = "Produce an uninitialized WMMA fragment";
+  let description = [{
+    Produces a WMMA fragment with poison/unknown contents. This op is intended
+    for tests that need to model a target-level fragment declaration without
+    an initialization call such as fill_fragment or load_matrix_sync.
+  }];
+
+  let results = (outs SimtStep_WmmaFragmentType:$fragment);
+
+  let hasVerifier = 1;
+}
+
+def SimtStep_WmmaLoadMatrixOp : Op<SimtStep_Dialect, "wmma_load_matrix",
+    [SimtStep_WaveTrait, MemoryEffects<[MemRead]>]> {
+  let summary = "Collectively load a matrix fragment from memory";
+  let description = [{
+    Collectively loads a matrix fragment from a SIMT-Step resource. The current
+    implementation supports the pedagogical `f16/f16/f32` slice with static
+    extents that are positive multiples of `8`.
+  }];
+
+  let arguments = (ins SimtStep_ResourceType:$resource,
+                       AnyInteger:$baseIndex,
+                       AnyInteger:$stride);
+  let results = (outs SimtStep_WmmaFragmentType:$fragment);
+
+  let hasVerifier = 1;
+}
+
+def SimtStep_WmmaMmaOp : Op<SimtStep_Dialect, "wmma_mma"> {
+  let traits = [SimtStep_WaveTrait];
+  let summary = "Collectively perform matrix multiply-accumulate";
+  let description = [{
+    Collectively computes `D = A * B + C` on WMMA fragments and returns an
+    accumulator fragment.
+  }];
+
+  let arguments = (ins SimtStep_WmmaFragmentType:$a,
+                       SimtStep_WmmaFragmentType:$b,
+                       SimtStep_WmmaFragmentType:$acc);
+  let results = (outs SimtStep_WmmaFragmentType:$result);
+
+  let hasVerifier = 1;
+}
+
+def SimtStep_WmmaStoreMatrixOp : Op<SimtStep_Dialect, "wmma_store_matrix",
+    [SimtStep_WaveTrait, MemoryEffects<[MemWrite]>]> {
+  let summary = "Collectively store an accumulator fragment to memory";
+  let description = [{
+    Collectively stores an accumulator fragment to a SIMT-Step resource using
+    the supplied output layout and stride.
+  }];
+
+  let arguments = (ins SimtStep_ResourceType:$resource,
+                       AnyInteger:$baseIndex,
+                       AnyInteger:$stride,
+                       SimtStep_WmmaFragmentType:$fragment,
+                       SimtStep_WmmaLayoutEnumAttr:$layout);
+
+  let hasVerifier = 1;
 }
 
 def SimtStep_MaskPushOp : Op<SimtStep_Dialect, "mask_push"> {
@@ -406,12 +554,15 @@ def SimtStep_SwitchOp : Op<SimtStep_Dialect, "switch"> {
     Structured container for lowering switch statements. The selector operand
     chooses among cases enumerated in the `case_values` attribute. Each case
     and the default branch end with `simt_step.yield`, forwarding the
-    switch-carried values.
+    switch-carried values. The `default_index` attribute identifies which
+    block in the case region is the default; `case_values` are ordered to
+    match the remaining blocks.
   }];
 
   let arguments = (ins AnyType:$selector,
                        Variadic<AnyType>:$initialValues,
-                       DenseI64ArrayAttr:$case_values);
+                       DenseI64ArrayAttr:$case_values,
+                       I64Attr:$default_index);
   let results = (outs Variadic<AnyType>:$results);
   let regions = (region AnyRegion:$caseBody);
 
@@ -419,7 +570,8 @@ def SimtStep_SwitchOp : Op<SimtStep_Dialect, "switch"> {
   let builders = [
     OpBuilder<(ins "mlir::TypeRange":$resultTypes, "mlir::Value":$selector,
                     "mlir::ValueRange":$initialValues,
-                    "mlir::ArrayRef<int64_t>":$caseValues)>
+                    "mlir::ArrayRef<int64_t>":$caseValues,
+                    "int64_t":$defaultIndex)>
   ];
 
   let hasVerifier = 1;
@@ -441,6 +593,7 @@ def SimtStep_IfOp : Op<SimtStep_Dialect, "if",
     `simt_step.yield` to forward per-lane values. When the `if` is nested
     inside a `simt_step.loop`, regions are also permitted to terminate with
     `simt_step.continue` or `simt_step.break`, allowing early loop exits.
+    A region may also terminate with `simt_step.return` to leave a void function.
   }];
 
   let arguments = (ins I1:$condition);
@@ -490,7 +643,7 @@ def SimtStep_LoopOp : Op<SimtStep_Dialect, "loop",
 
 def SimtStep_BreakOp : Op<SimtStep_Dialect, "break",
     [Terminator]> {
-  let summary = "Structured break from simt.loop";
+  let summary = "Structured break from simt.loop or simt.switch";
   let arguments = (ins Variadic<AnyType>:$results);
   let hasVerifier = 1;
 }
@@ -499,6 +652,11 @@ def SimtStep_ContinueOp : Op<SimtStep_Dialect, "continue",
     [Terminator]> {
   let summary = "Structured continue within simt.loop";
   let arguments = (ins Variadic<AnyType>:$results);
+  let hasVerifier = 1;
+}
+
+def SimtStep_ReturnOp : Op<SimtStep_Dialect, "return", [Terminator, ReturnLike]> {
+  let summary = "Return from a void function through nested SIMT regions";
   let hasVerifier = 1;
 }
 
@@ -540,7 +698,7 @@ def SimtStep_DispatchThreadIdOp : Op<SimtStep_Dialect, "dispatch_thread_id",
 
   let results = (outs AnyType:$id);
 
-  let hasCustomAssemblyFormat = 1;
+  // let hasCustomAssemblyFormat = 1;
 }
 
 def SimtStep_GroupThreadIdOp : Op<SimtStep_Dialect, "group_thread_id",
@@ -587,6 +745,18 @@ def SimtStep_LaneIdOp : Op<SimtStep_Dialect, "lane_id"> {
   }];
 
   let results = (outs Index:$lane);
+
+  let assemblyFormat = "attr-dict";
+}
+
+def SimtStep_SubgroupIdOp : Op<SimtStep_Dialect, "subgroup_id", [Pure]> {
+  let summary = "Query the current subgroup identifier";
+  let description = [{
+    Returns the subgroup id within the dispatch, derived from the linearized
+    dispatch thread id and the configured subgroup width.
+  }];
+
+  let results = (outs Index:$id);
 
   let assemblyFormat = "attr-dict";
 }
