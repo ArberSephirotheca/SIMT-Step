@@ -40,8 +40,11 @@ sequence id (`ExecutionState.h:37-44`). It carries three lane masks:
 
 Sequence ids: an `if` gives then = parent + 1 and else = parent + 2; switch
 case i is parent + 1 + i; each dynamic loop instance gets a 2^20 slab with base
-b, and iteration i uses prepare = b + 2i and body = b + 2i + 1; a callee body
-gets one root per (caller block, call op).
+b, where iteration 0 uses prepare = b and body = b + 1, and iteration i >= 1
+uses prepare = b + 2i + 1 and body = b + 2i + 2; a callee body gets one root
+per (caller block, call op). Sequence ids are unique only together with the
+block, so `if` and switch blocks inside a body can share a number with a later
+iteration's prepare or body block.
 
 **Invariant:** a lane stays in a block's `expectedMask` until it can no longer
 reach the block, because it took another branch, left the loop or switch,
@@ -89,9 +92,9 @@ returned, or completed.
   `continue` targets the nearest loop. A case block must end with
   `simt_step.yield`, so a switch break sits in an `if` inside the case. It takes
   the lane out of the rest of its case and every later case, and resumes it
-  after the switch, as the end of a case does. A `continue` from inside a
-  case likewise takes the lane out of the rest of the iteration, including
-  the later cases it could fall into.
+  after the switch, as the end of a case does. A `continue` takes the lane out
+  of every nested `if` and switch block of the iteration, including the later
+  cases it could fall into.
 - `func.return` and `simt_step.return`: in a callee, the lane resumes the
   caller after the call; in the kernel, the lane completes and leaves every
   `expectedMask`.
@@ -183,3 +186,9 @@ Found on 2026-12-04 unless noted; each was reproduced. Remove an entry when its 
    would define are missing, so later ops that use them are skipped with
    "unsupported SSA value", and the result depends on the schedule. Found on
    2026-12-05.
+5. Under the independent policy, a loop inside a switch inside a loop can
+   deadlock on some schedules (6 of 30 seeds in the reproducer, with no
+   `continue` or `break`). A collective in a new instance of the inner loop
+   expects a lane that has already left the loop, while that lane waits at a
+   collective in the outer body. Suspected cause: a loop frame that was
+   already popped is created again for a late lane. Found on 2026-12-05.
