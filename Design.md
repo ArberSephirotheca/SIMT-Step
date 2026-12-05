@@ -60,7 +60,8 @@ returned, or completed.
   (`CPSInterpreter.h:4320`, `4735`).
 - The ready queue is FIFO by default, seeded by wave then lane. Random mode
   picks a uniformly random entry with a seeded `std::mt19937_64`.
-  `simt-step-runner` always uses FIFO. `simt-step-fuzz` uses random mode with
+  `simt-step-runner` uses random mode with `--random-schedule` and maps
+  `--schedule-seed` 0 to 1. `simt-step-fuzz` uses random mode with
   `--random-schedule` or `--trials` > 1, maps schedule seed 0 to 1, and runs
   trial i with seed + i.
 - Random choices go through `simt::core::uniformIndex`
@@ -133,7 +134,7 @@ semantics.
 | Policy | Buffer loads and stores |
 | --- | --- |
 | independent (default) | Each access happens in the lane's own step. Racing results depend on the schedule. |
-| `--collective-mem` | The lanes meet; loads read together, and stores apply in ascending lane order (the highest lane wins). |
+| `--collective-mem` | The lanes that can still reach the op meet; loads read together, and stores apply in ascending lane order (the highest lane wins). |
 | `--sync-mem` | A barrier, then each lane accesses memory in scheduler order. A store's value is captured before the barrier. |
 
 ## Not implemented
@@ -171,26 +172,39 @@ compares trials 1 to K-1 with it (`tools/simt-step-fuzz/main.cpp:549-572`).
 ## Known defects
 
 Found on 2026-12-04 unless noted; each was reproduced. Remove an entry when its fix lands.
+Under `--collective-mem`, buffer loads and stores are collectives too, so
+defects 3 and 4 apply to them as they do to wave ops.
 
 1. A late arrival at a collective opens a new instance while the old one
    still holds results (`ensureCollectiveEpochForLane`,
    `CPSInterpreter.h:900-902`). Two late lanes can then wait for each other.
    Reproduce: `simt-step-fuzz --seed=4 --run --trials=4 --lanes=8 --subgroup-width=4`.
-2. Under `--collective-mem`, `buffer.store` takes its participants from
-   `activeMask` instead of `expectedMask` (`SimpleSemantics.cpp:605-606`), so
-   stored values still depend on the schedule, even with `--collective-cf`.
-3. `--sync-mem` sync points are keyed by op only and fix their expected mask
-   at the first arrival (`CPSInterpreter.h:4647`). They can deadlock.
-4. Under `--sync-cf`, a lane that reaches an `if` or `switch` after its control
+2. A `--sync-mem` sync point releases when the number of arrivals equals the
+   size of its expected mask, without checking which lanes arrived, and it is
+   keyed by op only (`CPSInterpreter.h:4647`). A `--sync-mem` store also takes
+   its expected mask from the lanes running at the first arrival, which can
+   include lanes that already passed it. Together these deadlock even a single
+   store after an `if` on most random schedules (24 to 26 of 41 for
+   `tools/simt-step-runner/test/collective_store_after_if.mlir` under
+   `--sync-mem`). Taking the lanes that can still reach the store, as a
+   `--collective-mem` store does, avoids most of these deadlocks, but two
+   instances of the op (for example a helper's store called from both branches
+   of an `if`) then share one sync point more often and deadlock more. So the
+   running-lane set stays until sync points are keyed per dynamic block.
+3. Under `--sync-cf`, a lane that reaches an `if` or `switch` after its control
    epoch opened skips the whole op (`gateSynchronousOp`). The values the op
    would define are missing, so later ops that use them are skipped with
    "unsupported SSA value", and the result depends on the schedule. Found on
    2026-12-05.
-5. Under the independent policy, a loop inside an `if` or a switch case can
+4. Under the independent policy, a loop inside an `if` or a switch case can
    deadlock on some schedules, with no `continue` or `break`. Example:
    `if (tid != 0) { loop { wave_count_bits } }` followed by a collective
    deadlocks on 1 of 40 random schedules. A collective in a new instance of
    the loop expects a lane that has already left it, while that lane waits at
    the later collective. Suspected cause: a loop frame that was already popped
-   is created again for a late lane. Reproducing it needs random schedules,
-   which `simt-step-runner` does not offer yet. Found on 2026-12-05.
+   is created again for a late lane. Reproduce it with
+   `simt-step-runner --random-schedule`. Found on 2026-12-05.
+5. Under `--collective-mem`, a store in a callee that is called from a loop
+   body is lost: a load of that index after the loop stops the run with
+   "buffer.load: missing value at index". One lane and one iteration are
+   enough. Found on 2026-12-05.

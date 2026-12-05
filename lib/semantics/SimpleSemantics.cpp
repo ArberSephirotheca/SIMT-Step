@@ -602,15 +602,21 @@ auto SimpleSemantics::handleBufferStore(mlir::Operation *op,
     // operands: resource, index, value
     if (op->getNumOperands() != 3)
         return StepType::halt();
-    std::uint64_t expectedMask =
-        context.activeMask ? context.activeMask : context.expectedMask;
-    if (expectedMask == 0)
-        expectedMask = 1ull << context.laneId;
-
     ExecutionMode defaultMode =
         context.policy ? context.policy->memoryOps : ExecutionMode::Independent;
     ExecutionMode mode =
         resolveExecutionMode(context, op->getName().getStringRef(), defaultMode);
+    // Like loads and wave ops, a collective store waits for every lane that can
+    // still reach the block, not only the lanes that run in it right now. A
+    // synchronous store keeps the running lanes for now. The wider set avoids
+    // most --sync-mem deadlocks, but two instances of the op share one sync
+    // point and then deadlock more often (Design.md, Known defect 2).
+    std::uint64_t expectedMask =
+        mode == ExecutionMode::Collective
+            ? (context.expectedMask ? context.expectedMask : context.activeMask)
+            : (context.activeMask ? context.activeMask : context.expectedMask);
+    if (expectedMask == 0)
+        expectedMask = 1ull << context.laneId;
     constexpr std::uint32_t BufferStoreOp = 2;
     std::uint32_t token = static_cast<std::uint32_t>(
         reinterpret_cast<std::uintptr_t>(op) ^

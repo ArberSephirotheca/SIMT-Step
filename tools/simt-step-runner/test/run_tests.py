@@ -5,12 +5,16 @@ Each test/*.mlir file states its expectations in comments:
 
     // ARGS: --lanes=4 --subgroup-width=4
     // POLICIES: independent collective-cf sync-cf
+    // SEEDS: 20
     // MEMORY: buf0[0] = 4
 
 The runner must succeed under every listed control-flow policy, and the set
-of written buffer entries must equal the MEMORY lines exactly.
+of written buffer entries must equal the MEMORY lines exactly. Each policy
+runs once in FIFO order and, with SEEDS: N, also under --random-schedule with
+seeds 1 to N.
 """
 
+import itertools
 import os
 from pathlib import Path
 import re
@@ -43,11 +47,21 @@ class RunnerPrograms(unittest.TestCase):
             args = shlex.split(" ".join(directives(text, "ARGS")))
             policies = " ".join(directives(text, "POLICIES")).split()
             want = sorted(directives(text, "MEMORY"))
+            seed_lines = directives(text, "SEEDS")
+            self.assertLessEqual(len(seed_lines), 1,
+                                 f"{program.name}: more than one SEEDS line")
+            self.assertTrue(not seed_lines or seed_lines[0].isdigit(),
+                            f"{program.name}: SEEDS must be a number")
+            seeds = int(seed_lines[0]) if seed_lines else 0
             self.assertTrue(policies, f"{program.name}: no POLICIES line")
-            for policy in policies:
-                with self.subTest(program=program.name, policy=policy):
+            schedules = [[]] + [["--random-schedule", f"--schedule-seed={s}"]
+                                for s in range(1, seeds + 1)]
+            for policy, schedule in itertools.product(policies, schedules):
+                with self.subTest(program=program.name, policy=policy,
+                                  schedule=" ".join(schedule) or "fifo"):
                     result = subprocess.run(
-                        [str(RUNNER), *args, *POLICY_FLAGS[policy], str(program)],
+                        [str(RUNNER), *args, *POLICY_FLAGS[policy], *schedule,
+                         str(program)],
                         text=True, capture_output=True, timeout=60)
                     self.assertEqual(result.returncode, 0,
                                      (result.stdout + result.stderr)[-2000:])

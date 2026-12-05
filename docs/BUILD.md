@@ -71,7 +71,7 @@ ctest --test-dir build --output-on-failure
 cmake --build build --target check-simt-hlsl-import
 ```
 
-CTest runs `fuzz_exit_patterns`, `portable_random`, and `runner_programs`; the last one runs `simt-step-runner` on each program in `tools/simt-step-runner/test/` and compares the final memory with the `// MEMORY:` lines in the file. `check-simt-hlsl-import` runs the lit tests under `tools/simt-hlsl-import/test/`. To run one module on the interpreter, see `tools/simt-step-runner/README.md`.
+CTest runs `fuzz_exit_patterns`, `portable_random`, and `runner_programs`; the last one runs `simt-step-runner` on each program in `tools/simt-step-runner/test/` and compares the final memory with the `// MEMORY:` lines in the file, in FIFO order and, with `// SEEDS: N`, under N random schedules. `check-simt-hlsl-import` runs the lit tests under `tools/simt-hlsl-import/test/`. To run one module on the interpreter, see `tools/simt-step-runner/README.md`.
 
 ## Environment
 

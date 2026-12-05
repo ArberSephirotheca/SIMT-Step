@@ -158,6 +158,14 @@ int main(int argc, char **argv) {
         "collective-mem",
         llvm::cl::desc("Make buffer load/store collective"),
         llvm::cl::init(false));
+    llvm::cl::opt<bool> randomSchedule(
+        "random-schedule",
+        llvm::cl::desc("Pick ready lanes in random order instead of FIFO"),
+        llvm::cl::init(false));
+    llvm::cl::opt<std::uint64_t> scheduleSeed(
+        "schedule-seed",
+        llvm::cl::desc("Seed for --random-schedule (0 means 1, as in simt-step-fuzz)"),
+        llvm::cl::init(0));
     llvm::cl::opt<std::string> traceFile(
         "trace-file", llvm::cl::desc("Write interpreter trace to JSONL file"),
         llvm::cl::init(""));
@@ -298,6 +306,14 @@ int main(int argc, char **argv) {
         }
     }
     simt::semantics::SimpleProgramRunner runner;
+    if (randomSchedule) {
+        runner.setScheduleMode(
+            simt::semantics::SimpleProgramRunner::ScheduleMode::Randomized);
+        runner.setScheduleSeed(scheduleSeed == 0 ? 1 : scheduleSeed);
+    } else if (scheduleSeed.getNumOccurrences() != 0) {
+        llvm::errs() << "error: --schedule-seed needs --random-schedule\n";
+        return 1;
+    }
     std::unique_ptr<simt::semantics::TraceJsonWriter> traceWriter;
     if (!traceFile.empty()) {
         traceWriter = std::make_unique<simt::semantics::TraceJsonWriter>(traceFile);
