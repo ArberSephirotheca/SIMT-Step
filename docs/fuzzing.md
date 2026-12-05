@@ -31,6 +31,44 @@ Outputs:
 - `fuzz-tests/test_XXX_seed_YYY.yaml` (only with `--predicate-buffer`)
 - `fuzz-tests/manifest.jsonl` (append-only log of what was generated)
 
+## Standard suites
+
+The MSL and GLSL multi-suite scripts read three suites from the repo root by
+default. The suites are not tracked in git; generate them with:
+
+```sh
+cmake --build build -j --target simt-step-fuzz
+tools/simt-step-fuzz/generate_suites.sh
+```
+
+| Suite | Options |
+| --- | --- |
+| `fuzz-tests_uniform` | `--profile=aggressive --uniform-subgroup-only` |
+| `fuzz-tests-switch-subgroup` | `--profile=aggressive-switch` |
+| `fuzz-tests-switch-no-subgroup` | `--profile=aggressive` |
+
+All three use 4 threads, subgroup width 8, 3 trials, schedule seed 1, and
+seeds 0-9999. Every seed in that range passes the oracle, so the script caps
+`--max-attempts` at the test count: a rejected seed means the generator or the
+oracle changed. Each suite takes about 15 minutes. Seed 0 maps to seed 1 in
+the pattern generator, so `test_000` and `test_001` are the same program.
+
+The generator draws through `std::uniform_*_distribution`, whose output depends
+on the C++ standard library. The same seed gives different programs with
+libc++ (macOS) and libstdc++ (Linux), so generate the suites on macOS.
+`tools/simt-step-fuzz/check_suites.sh` (macOS only) regenerates the first 50
+tests of each suite and compares them with `suites.sha256`.
+
+On macOS, `fuzz-tests_uniform` and `fuzz-tests-switch-subgroup` regenerate
+byte for byte the copies that were tracked up to commit `e3a0aafff`. The tracked
+`fuzz-tests-switch-no-subgroup` does not: it is the February 2026 `fuzz-tests`
+corpus, and no committed generator reproduces it from its manifest options.
+To get the exact files that earlier runs used, extract them from history:
+
+```sh
+git archive e3a0aafff fuzz-tests-switch-no-subgroup | tar -x
+```
+
 ## Conditional exits and loop-header collectives
 
 The original `--break-continue-rate` chooses an unconditional loop-body
@@ -296,11 +334,11 @@ build/tools/simt-step-raise/simt-step-raise --target=msl input.mlir > out.metal
 To run MSL raise/compile/run across multiple fuzz suites and get combined pass/fail reports:
 
 ```sh
-tools/simt-step-test-raiser/run_msl_multi_suite.sh \
-  /fuzz-tests_uniform \
-  fuzz-tests-switch-no-subgroup \
-  /fuzz-tests-switch-subgroup
+tools/simt-step-test-raiser/run_msl_multi_suite.sh
 ```
+
+With no arguments, the script reads the [standard suites](#standard-suites);
+pass suite directories to override them.
 
 Outputs:
 - `msl-suite-runs/report.csv` with one row per test (`suite,test,status,stage,...`).
@@ -312,11 +350,10 @@ Outputs:
 To batch-generate `.amber` files (and pass/fail reports) across multiple suites:
 
 ```sh
-tools/simt-step-test-raiser/run_glsl_amber_multi_suite.sh \
-  /Users/zheyuan/SIMT-Step/fuzz-tests_uniform \
-  /Users/zheyuan/SIMT-Step/fuzz-tests-switch-no-subgroup \
-  /Users/zheyuan/SIMT-Step/fuzz-tests-switch-subgroup
+tools/simt-step-test-raiser/run_glsl_amber_multi_suite.sh
 ```
+
+As with the MSL script, no arguments means the standard suites.
 
 Outputs:
 - `amber-suite-runs/report.csv` with one row per test (`suite,test,status,stage,...`).

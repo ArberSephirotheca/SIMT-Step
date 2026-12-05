@@ -1,0 +1,5 @@
+# SHA-256 of the first 50 tests of each standard suite.
+# Regenerate with tools/simt-step-fuzz/check_suites.sh --update.
+53d6efbe2edabe8e6aa9ab8aa65363de4e4d143342a56e913d936ac1121b76ae  fuzz-tests_uniform
+bef86c17c7a4c1df10a25d03778a0c4751096099b4909e35cd21ef6193be75f6  fuzz-tests-switch-subgroup
+16892cd8bfec05e6ea0d2ff117fdb23df82fb9fc875d2c82caaff4730b62a631  fuzz-tests-switch-no-subgroup
