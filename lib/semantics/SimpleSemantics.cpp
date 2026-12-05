@@ -608,9 +608,9 @@ auto SimpleSemantics::handleBufferStore(mlir::Operation *op,
         resolveExecutionMode(context, op->getName().getStringRef(), defaultMode);
     // Like loads and wave ops, a collective store waits for every lane that can
     // still reach the block, not only the lanes that run in it right now. A
-    // synchronous store keeps the running lanes: sync points are keyed by op
-    // only (Design.md, Known defects), and the wider set would make lanes from
-    // different instances of the op meet more often.
+    // synchronous store keeps the running lanes for now. The wider set avoids
+    // most --sync-mem deadlocks, but two instances of the op share one sync
+    // point and then deadlock more often (Design.md, Known defect 2).
     std::uint64_t expectedMask =
         mode == ExecutionMode::Collective
             ? (context.expectedMask ? context.expectedMask : context.activeMask)

@@ -310,7 +310,7 @@ int main(int argc, char **argv) {
         runner.setScheduleMode(
             simt::semantics::SimpleProgramRunner::ScheduleMode::Randomized);
         runner.setScheduleSeed(scheduleSeed == 0 ? 1 : scheduleSeed);
-    } else if (scheduleSeed != 0) {
+    } else if (scheduleSeed.getNumOccurrences() != 0) {
         llvm::errs() << "error: --schedule-seed needs --random-schedule\n";
         return 1;
     }

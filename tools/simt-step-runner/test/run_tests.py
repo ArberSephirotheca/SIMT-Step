@@ -47,7 +47,12 @@ class RunnerPrograms(unittest.TestCase):
             args = shlex.split(" ".join(directives(text, "ARGS")))
             policies = " ".join(directives(text, "POLICIES")).split()
             want = sorted(directives(text, "MEMORY"))
-            seeds = int(" ".join(directives(text, "SEEDS")) or 0)
+            seed_lines = directives(text, "SEEDS")
+            self.assertLessEqual(len(seed_lines), 1,
+                                 f"{program.name}: more than one SEEDS line")
+            self.assertTrue(not seed_lines or seed_lines[0].isdigit(),
+                            f"{program.name}: SEEDS must be a number")
+            seeds = int(seed_lines[0]) if seed_lines else 0
             self.assertTrue(policies, f"{program.name}: no POLICIES line")
             schedules = [[]] + [["--random-schedule", f"--schedule-seed={s}"]
                                 for s in range(1, seeds + 1)]

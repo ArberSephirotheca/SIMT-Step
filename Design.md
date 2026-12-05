@@ -172,17 +172,25 @@ compares trials 1 to K-1 with it (`tools/simt-step-fuzz/main.cpp:549-572`).
 ## Known defects
 
 Found on 2026-12-04 unless noted; each was reproduced. Remove an entry when its fix lands.
+Under `--collective-mem`, buffer loads and stores are collectives too, so
+defects 3 and 4 apply to them as they do to wave ops.
 
 1. A late arrival at a collective opens a new instance while the old one
    still holds results (`ensureCollectiveEpochForLane`,
    `CPSInterpreter.h:900-902`). Two late lanes can then wait for each other.
    Reproduce: `simt-step-fuzz --seed=4 --run --trials=4 --lanes=8 --subgroup-width=4`.
-2. `--sync-mem` sync points are keyed by op only and fix their expected mask
-   at the first arrival (`CPSInterpreter.h:4647`). Lanes that reach two
-   instances of the same op at once, for example a helper's store called
-   from both branches of an `if`, share one sync point and can deadlock (6 of
-   40 random schedules). For the same reason, a `--sync-mem` store still takes
-   only the running lanes as participants, unlike a `--collective-mem` store.
+2. A `--sync-mem` sync point releases when the number of arrivals equals the
+   size of its expected mask, without checking which lanes arrived, and it is
+   keyed by op only (`CPSInterpreter.h:4647`). A `--sync-mem` store also takes
+   its expected mask from the lanes running at the first arrival, which can
+   include lanes that already passed it. Together these deadlock even a single
+   store after an `if` on most random schedules (24 to 26 of 41 for
+   `tools/simt-step-runner/test/collective_store_after_if.mlir` under
+   `--sync-mem`). Taking the lanes that can still reach the store, as a
+   `--collective-mem` store does, avoids most of these deadlocks, but two
+   instances of the op (for example a helper's store called from both branches
+   of an `if`) then share one sync point more often and deadlock more. So the
+   running-lane set stays until sync points are keyed per dynamic block.
 3. Under `--sync-cf`, a lane that reaches an `if` or `switch` after its control
    epoch opened skips the whole op (`gateSynchronousOp`). The values the op
    would define are missing, so later ops that use them are skipped with
@@ -196,3 +204,7 @@ Found on 2026-12-04 unless noted; each was reproduced. Remove an entry when its 
    the later collective. Suspected cause: a loop frame that was already popped
    is created again for a late lane. Reproduce it with
    `simt-step-runner --random-schedule`. Found on 2026-12-05.
+5. Under `--collective-mem`, a store in a callee that is called from a loop
+   body is lost: a load of that index after the loop stops the run with
+   "buffer.load: missing value at index". One lane and one iteration are
+   enough. Found on 2026-12-05.
