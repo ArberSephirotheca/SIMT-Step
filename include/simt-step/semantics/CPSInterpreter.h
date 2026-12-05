@@ -5040,7 +5040,14 @@ private:
                 if (it == waveCtx.blocks.end())
                     return false;
                 const auto &ctx = it->second;
-                if (ctx.ownerLoopFrameId &&
+                // Only the loop's own prepare and body blocks mark an
+                // iteration. If and switch blocks inside the body share the
+                // frame id, and their sequence ids (parent + 1 + index) can
+                // reach the next iteration's, so they must not count.
+                const bool isIterationBlock =
+                    ctx.kind == DynamicBlockKind::LoopPrepare ||
+                    ctx.kind == DynamicBlockKind::LoopBody;
+                if (isIterationBlock && ctx.ownerLoopFrameId &&
                     *ctx.ownerLoopFrameId == *preserveLoopFrame &&
                     ctx.sequenceId >= *preserveSeqFloor)
                     return true;

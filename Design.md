@@ -40,8 +40,11 @@ sequence id (`ExecutionState.h:37-44`). It carries three lane masks:
 
 Sequence ids: an `if` gives then = parent + 1 and else = parent + 2; switch
 case i is parent + 1 + i; each dynamic loop instance gets a 2^20 slab with base
-b, and iteration i uses prepare = b + 2i and body = b + 2i + 1; a callee body
-gets one root per (caller block, call op).
+b, where iteration 0 uses prepare = b and body = b + 1, and iteration i >= 1
+uses prepare = b + 2i + 1 and body = b + 2i + 2; a callee body gets one root
+per (caller block, call op). Sequence ids are unique only together with the
+block, so `if` and switch blocks inside a body can share a number with a later
+iteration's prepare or body block.
 
 **Invariant:** a lane stays in a block's `expectedMask` until it can no longer
 reach the block, because it took another branch, left the loop or switch,
@@ -89,7 +92,9 @@ returned, or completed.
   `continue` targets the nearest loop. A case block must end with
   `simt_step.yield`, so a switch break sits in an `if` inside the case. It takes
   the lane out of the rest of its case and every later case, and resumes it
-  after the switch, as the end of a case does.
+  after the switch, as the end of a case does. A `continue` takes the lane out
+  of every nested `if` and switch block of the iteration, including the later
+  cases it could fall into.
 - `func.return` and `simt_step.return`: in a callee, the lane resumes the
   caller after the call; in the kernel, the lane completes and leaves every
   `expectedMask`.
@@ -176,13 +181,16 @@ Found on 2026-12-04 unless noted; each was reproduced. Remove an entry when its 
    stored values still depend on the schedule, even with `--collective-cf`.
 3. `--sync-mem` sync points are keyed by op only and fix their expected mask
    at the first arrival (`CPSInterpreter.h:4647`). They can deadlock.
-4. A `continue` from inside a switch case leaves the lane in the expected
-   masks of the later cases (`handleLoopContinue`). When a later case can be
-   reached by fallthrough and holds a collective, that collective waits for
-   the lane, and the run deadlocks under `--collective-cf` and `--sync-cf`.
-   Found on 2026-12-05.
-5. Under `--sync-cf`, a lane that reaches an `if` or `switch` after its control
+4. Under `--sync-cf`, a lane that reaches an `if` or `switch` after its control
    epoch opened skips the whole op (`gateSynchronousOp`). The values the op
    would define are missing, so later ops that use them are skipped with
    "unsupported SSA value", and the result depends on the schedule. Found on
    2026-12-05.
+5. Under the independent policy, a loop inside an `if` or a switch case can
+   deadlock on some schedules, with no `continue` or `break`. Example:
+   `if (tid != 0) { loop { wave_count_bits } }` followed by a collective
+   deadlocks on 1 of 40 random schedules. A collective in a new instance of
+   the loop expects a lane that has already left it, while that lane waits at
+   the later collective. Suspected cause: a loop frame that was already popped
+   is created again for a late lane. Reproducing it needs random schedules,
+   which `simt-step-runner` does not offer yet. Found on 2026-12-05.
