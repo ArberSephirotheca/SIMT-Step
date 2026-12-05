@@ -4,7 +4,8 @@ SIMT-Step is a semantics framework + MLIR dialect for exploring SIMT control-flo
 
 ## Build
 
-See `docs/BUILD.md` for the full instructions.
+Clone with `git clone --filter=blob:none` to skip about 900 MiB of old
+generated files in the history. See `docs/BUILD.md` for the full instructions.
 
 ## Design Notes
 

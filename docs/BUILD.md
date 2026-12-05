@@ -1,5 +1,25 @@
 # Building SIMT-Step (C++)
 
+## Clone
+
+The history holds about 900 MiB of generated files, such as old test binaries
+and fuzz corpora, that the current tree no longer tracks. A partial clone skips
+them and fetches an old file only when a command needs it, for example
+`git archive` of an old commit:
+
+```bash
+git clone --filter=blob:none https://github.com/ArberSephirotheca/SIMT-Step.git
+```
+
+This downloads about 7 MiB instead of about 900 MiB. Two things use the
+`llvm-project` submodule: building LLVM from source, and `simt-hlsl-import`
+(and so its lit tests), which at run time reads Clang's HLSL headers from
+`llvm-project/clang/lib/Headers` when the installed clang has none (packaged
+LLVM 21 has none; see "HLSL builtin headers"). To get only those headers, fetch
+that directory of the pinned commit, as `.github/workflows/ci.yml` does.
+
+## LLVM
+
 The C++ tree assumes you have a recent out-of-tree LLVM/MLIR build (21.x or newer). Point CMake at the install prefix you produced when building LLVM. Throughout this guide the prefix is referenced via the shell variable `LLVM_PREFIX`; set it once to avoid hard-coded `/opt/llvm` paths:
 
 ```bash
@@ -67,4 +87,4 @@ export LD_LIBRARY_PATH=$LLVM_PREFIX/lib:$LD_LIBRARY_PATH
 
 ### HLSL builtin headers
 
-`simt-hlsl-import` relies on Clang’s bundled HLSL headers (`hlsl.h`, `hlsl_intrinsics.h`, …). When the tool cannot find an installed resource directory (for example on minimal developer machines), it automatically falls back to the checked-in headers under `llvm-project/clang/lib/Headers`. No manual configuration is required unless you want to override the search path—set `SIMT_CLANG_HEADERS_DIR` at build time or export `SIMT_IMPORT_DEBUG_RESOURCE=1` to print the resolved directory.
+`simt-hlsl-import` relies on Clang’s bundled HLSL headers (`hlsl.h`, `hlsl_intrinsics.h`, …). The tool takes the resource directory of the first `clang` on `PATH`. When that directory has no `hlsl.h`, as with packaged LLVM 21, it falls back to the headers under `llvm-project/clang/lib/Headers` in the submodule. That path is fixed at build time (`SIMT_CLANG_HEADERS_DIR` in `tools/simt-hlsl-import/CMakeLists.txt`). Export `SIMT_IMPORT_DEBUG_RESOURCE=1` to print the resource directory the tool uses.
