@@ -21,6 +21,11 @@ mlir_check_link_libraries(simt-step-fuzz)
 
 install(TARGETS simt-step-fuzz RUNTIME DESTINATION bin)
 
+add_executable(portable-random-test PortableRandomTest.cpp)
+target_include_directories(portable-random-test
+    PRIVATE ${PROJECT_SOURCE_DIR}/include)
+add_test(NAME portable_random COMMAND portable-random-test)
+
 find_package(Python3 COMPONENTS Interpreter QUIET)
 if (Python3_Interpreter_FOUND)
     add_test(NAME fuzz_exit_patterns

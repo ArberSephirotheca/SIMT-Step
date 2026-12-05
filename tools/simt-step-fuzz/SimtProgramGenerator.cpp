@@ -11,27 +11,26 @@
 #include <vector>
 
 #include "simt-step/Dialect/SimtStep/SimtStepDialect.h"
+#include "simt-step/core/PortableRandom.h"
 
 using namespace mlir;
 
 namespace simt::fuzz {
 
 namespace {
+// Draws go through simt::core so a seed gives the same program on every
+// platform.
 struct RNG {
     std::mt19937_64 eng;
     explicit RNG(std::uint64_t seed) : eng(seed) {}
-    int pick(int lo, int hi) {
-        std::uniform_int_distribution<int> dist(lo, hi);
-        return dist(eng);
-    }
+    int pick(int lo, int hi) { return simt::core::uniformInt(eng, lo, hi); }
     bool coin() { return pick(0, 1) == 1; }
     bool chance(double p) {
         if (p <= 0.0)
             return false;
         if (p >= 1.0)
             return true;
-        std::uniform_real_distribution<double> dist(0.0, 1.0);
-        return dist(eng) < p;
+        return simt::core::uniformUnit(eng) < p;
     }
 };
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "simt-step/core/PortableRandom.h"
 #include "simt-step/semantics/Effects.h"
 #include "simt-step/semantics/ExecutionState.h"
 #include "simt-step/semantics/SemanticsContext.h"
@@ -307,11 +308,9 @@ public:
             return processReady(std::move(item));
         }
         std::size_t index = 0;
-        if (state_.readyQueue.size() > 1) {
-            std::uniform_int_distribution<std::size_t> dist(
-                0, state_.readyQueue.size() - 1);
-            index = dist(rng_);
-        }
+        if (state_.readyQueue.size() > 1)
+            index = static_cast<std::size_t>(
+                simt::core::uniformIndex(rng_, state_.readyQueue.size()));
         auto item = std::move(state_.readyQueue[index]);
         if (index + 1 != state_.readyQueue.size())
             state_.readyQueue[index] = std::move(state_.readyQueue.back());

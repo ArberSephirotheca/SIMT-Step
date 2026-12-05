@@ -31,13 +31,6 @@ case "${1:-}" in
   *) usage >&2; exit 1 ;;
 esac
 
-# The generator draws through std::uniform_*_distribution, whose output
-# differs between standard libraries. The digests are for libc++ (macOS).
-if [[ "$(uname -s)" != "Darwin" ]]; then
-  echo "error: suites.sha256 holds libc++ (macOS) digests; this platform generates different suites" >&2
-  exit 1
-fi
-
 digest() {
   python3 - "$1" <<'EOF'
 import hashlib

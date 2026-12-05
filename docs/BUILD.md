@@ -51,7 +51,7 @@ ctest --test-dir build --output-on-failure
 cmake --build build --target check-simt-hlsl-import
 ```
 
-CTest runs `fuzz_exit_patterns`. `check-simt-hlsl-import` runs the lit tests under `tools/simt-hlsl-import/test/`. To run one module on the interpreter, see `tools/simt-step-runner/README.md`.
+CTest runs `fuzz_exit_patterns` and `portable_random`. `check-simt-hlsl-import` runs the lit tests under `tools/simt-hlsl-import/test/`. To run one module on the interpreter, see `tools/simt-step-runner/README.md`.
 
 ## Environment
 
