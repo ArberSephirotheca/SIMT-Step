@@ -3719,7 +3719,6 @@ private:
         auto *blockCtx = getBlock(waveCtx, key);
         if (!blockCtx || !blockCtx->switchOp)
             llvm::report_fatal_error("handleSwitchBreak: invalid switch block context");
-        std::uint64_t laneBit = 1ull << lane;
 
         llvm::SmallVector<ValueType, 4> results;
         results.reserve(breakOp.getNumOperands());
@@ -3736,7 +3735,24 @@ private:
             }
         }
 
-        auto parentIt = waveCtx.blocks.find(entry.parent);
+        if (!entry.switchFrame)
+            llvm::report_fatal_error("handleSwitchBreak: missing switch frame");
+        // Copy what the shrink below may invalidate.
+        const DynamicBlockKey parentKey = entry.parent;
+        const std::uint32_t baseSeq = entry.switchFrame->baseSeq;
+        const llvm::SmallVector<const mlir::Block *, 4> caseBlocks =
+            entry.switchFrame->caseBlocks;
+
+        // The lane no longer falls through into a later case of this switch.
+        auto &pendingCases = entry.switchFrame->pendingCases;
+        if (auto pendingIt = pendingCases.find(lane);
+            pendingIt != pendingCases.end()) {
+            if (auto *pendingBlock = getBlock(waveCtx, pendingIt->second))
+                pendingBlock->continuations.erase(lane);
+            pendingCases.erase(pendingIt);
+        }
+
+        auto parentIt = waveCtx.blocks.find(parentKey);
         if (parentIt != waveCtx.blocks.end()) {
             auto &parentEnv = parentIt->second.valueEnvs[lane];
             unsigned idx = 0;
@@ -3746,26 +3762,66 @@ private:
                     parentEnv[res] = results[idx];
                 ++idx;
             }
-            auto contIt = parentIt->second.continuations.find(lane);
-            if (contIt != parentIt->second.continuations.end()) {
-                parentIt->second.activeMask |= laneBit;
-                pushReady(wave, entry.parent, lane, std::move(contIt->second));
-                parentIt->second.continuations.erase(contIt);
-            }
         }
 
-        blockCtx->activeMask &= ~laneBit;
-        blockCtx->completedMask |= laneBit;
+        // The break may sit in a block nested inside the case; find the case
+        // block, whose parent is the switch's parent.
+        DynamicBlockKey caseKey = key;
+        while (true) {
+            auto *caseCtx = getBlock(waveCtx, caseKey);
+            if (!caseCtx || !caseCtx->parentKey)
+                llvm::report_fatal_error("handleSwitchBreak: case block not found");
+            if (*caseCtx->parentKey == parentKey)
+                break;
+            caseKey = *caseCtx->parentKey;
+        }
+        if (caseKey.sequenceId < baseSeq ||
+            caseKey.sequenceId - baseSeq >= caseBlocks.size() ||
+            caseKey.block != caseBlocks[caseKey.sequenceId - baseSeq])
+            llvm::report_fatal_error("handleSwitchBreak: break is not in a case of its switch");
+        const unsigned caseIdx = caseKey.sequenceId - baseSeq;
+
         if (EnableCPSDebugLogs) {
             auto fmt = [&](std::uint64_t m) { return formatMaskBits(m, 32); };
             cpsDebugStream() << "[CPS] handleSwitchBreak lane=" << lane
                          << " block=" << key.block << " seq=" << key.sequenceId
+                         << " caseIdx=" << caseIdx
                          << " active=" << fmt(blockCtx->activeMask)
                          << " expected=" << fmt(blockCtx->expectedMask)
                          << "\n";
         }
-        shrinkExpectedForLane(wave, waveCtx, lane);
-        handleReconvergence(wave, waveCtx, key, lane);
+
+        // The lane leaves the switch: drop it from the rest of its case and
+        // from every later case it could fall into, as handleSwitchYield does
+        // when a case ends. The switch's parent and the blocks around it keep
+        // the lane, so its continuation after the switch stays live.
+        auto caseKeyAt = [&](unsigned idx) {
+            return DynamicBlockKey{caseBlocks[idx],
+                                   static_cast<std::uint32_t>(baseSeq + idx)};
+        };
+        for (unsigned idx = caseIdx; idx < caseBlocks.size(); ++idx)
+            shrinkExpectedForSubtree(wave, waveCtx, caseKeyAt(idx), lane);
+
+        // The lane skips the reconvergence of the regions it breaks out of,
+        // such as the if that holds the break. Pop every non-loop merge entry
+        // under the pruned cases that is finished: all expected lanes have
+        // completed, or no lane is expected any more. A lane inside a region
+        // always stays in its entry's expected mask, so no live entry goes.
+        llvm::erase_if(waveCtx.mergeStack, [&](const auto &mergeEntry) {
+            if (mergeEntry.loopFrame ||
+                (mergeEntry.expectedMask != 0 &&
+                 mergeEntry.completedMask != mergeEntry.expectedMask))
+                return false;
+            for (unsigned idx = caseIdx; idx < caseBlocks.size(); ++idx)
+                if (isDynamicDescendant(waveCtx, mergeEntry.parent,
+                                        caseKeyAt(idx)))
+                    return true;
+            return false;
+        });
+
+        // Resume after the switch and pop its merge entry once every lane is
+        // done, exactly as for a case that ends normally.
+        handleReconvergence(wave, waveCtx, caseKey, lane);
         return StepType::halt();
     }
 
