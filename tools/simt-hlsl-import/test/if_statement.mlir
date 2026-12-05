@@ -1,6 +1,6 @@
 // MLIR-LABEL: module {
 // MLIR: func.func @main(
-// MLIR: %[[TID:.*]] = simt_step.dispatch_thread_id : i32
+// MLIR: %[[TID:.*]] = "simt_step.dispatch_thread_id"() : () -> i32
 // MLIR: %[[ZERO0:.*]] = arith.constant 0 : i32
 // MLIR: %[[ZERO1:.*]] = arith.constant 0 : i32
 // MLIR: %[[COND:.*]] = arith.cmpi eq, %[[TID]], %[[ZERO1]] : i32

@@ -1,4 +1,4 @@
 // MLIR-LABEL: module {
 // MLIR: func.func @main(
-// MLIR: simt_step.dispatch_thread_id : i32
+// MLIR: "simt_step.dispatch_thread_id"() : () -> i32
 // MLIR: return
