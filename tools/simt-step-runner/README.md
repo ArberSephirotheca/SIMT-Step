@@ -28,6 +28,8 @@ Options:
 - `--init-file=<path>`: YAML file for buffer initialization
 - `--collective-cf` / `--sync-cf`: control-flow execution mode
 - `--collective-mem` / `--sync-mem`: memory execution mode
+- `--random-schedule`: pick ready lanes in random order instead of FIFO
+- `--schedule-seed=<n>`: seed for `--random-schedule` (0 means 1, as in `simt-step-fuzz`)
 
 ## Current WMMA support
 

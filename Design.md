@@ -60,7 +60,8 @@ returned, or completed.
   (`CPSInterpreter.h:4320`, `4735`).
 - The ready queue is FIFO by default, seeded by wave then lane. Random mode
   picks a uniformly random entry with a seeded `std::mt19937_64`.
-  `simt-step-runner` always uses FIFO. `simt-step-fuzz` uses random mode with
+  `simt-step-runner` uses random mode with `--random-schedule` and maps
+  `--schedule-seed` 0 to 1. `simt-step-fuzz` uses random mode with
   `--random-schedule` or `--trials` > 1, maps schedule seed 0 to 1, and runs
   trial i with seed + i.
 - Random choices go through `simt::core::uniformIndex`
@@ -192,5 +193,5 @@ Found on 2026-12-04 unless noted; each was reproduced. Remove an entry when its 
    deadlocks on 1 of 40 random schedules. A collective in a new instance of
    the loop expects a lane that has already left it, while that lane waits at
    the later collective. Suspected cause: a loop frame that was already popped
-   is created again for a late lane. Reproducing it needs random schedules,
-   which `simt-step-runner` does not offer yet. Found on 2026-12-05.
+   is created again for a late lane. Reproduce it with
+   `simt-step-runner --random-schedule`. Found on 2026-12-05.
