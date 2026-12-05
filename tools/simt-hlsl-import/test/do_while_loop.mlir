@@ -1,6 +1,6 @@
 // MLIR-LABEL: module {
 // MLIR:   func.func @main(%[[ARG0:.*]]: i32)
-// MLIR:     %[[DISPATCH:.*]] = simt_step.dispatch_thread_id : i32
+// MLIR:     %[[DISPATCH:.*]] = "simt_step.dispatch_thread_id"() : () -> i32
 // MLIR:     %[[LOOP:.*]]:3 = "simt_step.loop"
 // MLIR:   ^bb0(%[[HEAD_ACC:.*]]: i32, %[[HEAD_I:.*]]: i32, %[[FLAG:.*]]: i1):
 // MLIR:     "simt_step.if"(%[[FLAG]])
@@ -15,7 +15,7 @@
 
 module {
   func.func @main(%arg0: i32) attributes {simt.num_threads = array<i64: 1, 1, 1>} {
-    %0 = simt_step.dispatch_thread_id : i32
+    %0 = "simt_step.dispatch_thread_id"() : () -> i32
     %c0_i32 = arith.constant 0 : i32
     %c0_i32_0 = arith.constant 0 : i32
     %true = arith.constant true

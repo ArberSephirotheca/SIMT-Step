@@ -3,5 +3,5 @@
 // MLIR:     %[[LOCAL:.*]] = simt_step.group_thread_id : vector<3xi32>
 // MLIR:     %[[GROUP:.*]] = simt_step.group_id : vector<3xi32>
 // MLIR:     %[[INDEX:.*]] = simt_step.group_index : i32
-// MLIR:     %[[DISPATCH:.*]] = simt_step.dispatch_thread_id : vector<3xi32>
+// MLIR:     %[[DISPATCH:.*]] = "simt_step.dispatch_thread_id"() : () -> vector<3xi32>
 // MLIR:     func.return
