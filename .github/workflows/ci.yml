@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+jobs:
+  cpu-checks:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      # The llvm-project submodule pins upstream release 21.x, so packaged
+      # LLVM 21 builds the same code without the multi-hour LLVM build.
+      - name: Install LLVM, MLIR, and Clang 21
+        run: |
+          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc
+          echo "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-21 main" | sudo tee /etc/apt/sources.list.d/llvm-21.list
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang-21 llvm-21-dev llvm-21-tools libmlir-21-dev mlir-21-tools \
+            libclang-21-dev clang-tools-21 libpolly-21-dev ninja-build \
+            zlib1g-dev libzstd-dev libxml2-dev libedit-dev libffi-dev libncurses-dev
+
+      # simt-hlsl-import passes the resource dir of the first `clang` on PATH
+      # to its Clang 21 libraries, so that clang must be the packaged 21.
+      - name: Put LLVM 21 tools first on PATH
+        run: echo /usr/lib/llvm-21/bin >> "$GITHUB_PATH"
+
+      # Packaged clang 21 ships no HLSL headers, so simt-hlsl-import falls back
+      # to llvm-project/clang/lib/Headers. Fetch only that directory of the
+      # pinned submodule commit instead of the whole LLVM checkout.
+      - name: Fetch Clang HLSL headers from the llvm-project submodule
+        run: |
+          sha=$(git ls-tree HEAD llvm-project | awk '{print $3}')
+          url=$(git config -f .gitmodules submodule.llvm-project.url | sed 's#^git@github.com:#https://github.com/#')
+          mkdir -p llvm-project
+          git -C llvm-project init -q
+          git -C llvm-project remote add origin "$url"
+          git -C llvm-project sparse-checkout set clang/lib/Headers
+          git -C llvm-project fetch -q --depth 1 --filter=blob:none origin "$sha"
+          git -C llvm-project checkout -q FETCH_HEAD
+          test -f llvm-project/clang/lib/Headers/hlsl.h
+
+      - name: Configure
+        run: >-
+          cmake -G Ninja -S . -B build
+          -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_C_COMPILER=clang-21
+          -DCMAKE_CXX_COMPILER=clang++-21
+          -DLLVM_DIR=/usr/lib/llvm-21/lib/cmake/llvm
+          -DMLIR_DIR=/usr/lib/llvm-21/lib/cmake/mlir
+          -DClang_DIR=/usr/lib/llvm-21/lib/cmake/clang
+          -DLLVM_EXTERNAL_LIT=/usr/lib/llvm-21/build/utils/lit/lit.py
+
+      - name: Build
+        id: build
+        run: cmake --build build
+
+      - name: CTest
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: ctest --test-dir build --output-on-failure
+
+      - name: CUDA importer fixtures
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: bash tools/simt-cuda-import/test/check_fixtures.sh build/tools/simt-cuda-import/simt-cuda-import
+
+      # tools/simt-step-fuzz/check_suites.sh is not run here: the generator
+      # uses std::uniform_*_distribution, so its programs, and the recorded
+      # digests, depend on the C++ standard library (libc++ on macOS).
+
+      - name: HLSL importer lit tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: cmake --build build --target check-simt-hlsl-import
