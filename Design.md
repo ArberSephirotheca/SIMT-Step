@@ -89,7 +89,9 @@ returned, or completed.
   `continue` targets the nearest loop. A case block must end with
   `simt_step.yield`, so a switch break sits in an `if` inside the case. It takes
   the lane out of the rest of its case and every later case, and resumes it
-  after the switch, as the end of a case does.
+  after the switch, as the end of a case does. A `continue` from inside a
+  case likewise takes the lane out of the rest of the iteration, including
+  the later cases it could fall into.
 - `func.return` and `simt_step.return`: in a callee, the lane resumes the
   caller after the call; in the kernel, the lane completes and leaves every
   `expectedMask`.
@@ -176,12 +178,7 @@ Found on 2026-12-04 unless noted; each was reproduced. Remove an entry when its 
    stored values still depend on the schedule, even with `--collective-cf`.
 3. `--sync-mem` sync points are keyed by op only and fix their expected mask
    at the first arrival (`CPSInterpreter.h:4647`). They can deadlock.
-4. A `continue` from inside a switch case leaves the lane in the expected
-   masks of the later cases (`handleLoopContinue`). When a later case can be
-   reached by fallthrough and holds a collective, that collective waits for
-   the lane, and the run deadlocks under `--collective-cf` and `--sync-cf`.
-   Found on 2026-12-05.
-5. Under `--sync-cf`, a lane that reaches an `if` or `switch` after its control
+4. Under `--sync-cf`, a lane that reaches an `if` or `switch` after its control
    epoch opened skips the whole op (`gateSynchronousOp`). The values the op
    would define are missing, so later ops that use them are skipped with
    "unsupported SSA value", and the result depends on the schedule. Found on
