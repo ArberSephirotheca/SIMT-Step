@@ -20,9 +20,9 @@
 ## Operations
 
 ### Wave collectives
-- `simt_step.wave_all` – returns an `i1` indicating whether all active lanes satisfy the predicate.
-- `simt_step.wave_any` – returns an `i1` indicating whether any active lane satisfies the predicate.
-- `simt_step.wave_ballot` – produces an integer mask (`i64`) identifying lanes with `true` predicate values. Future revisions will return `simt_step.mask`.
+- `simt_step.wave_all` – returns an `i1` indicating whether all active lanes satisfy the predicate. Declared only: the interpreter does not run it.
+- `simt_step.wave_any` – returns an `i1` indicating whether any active lane satisfies the predicate. Declared only: the interpreter does not run it.
+- `simt_step.wave_ballot` – produces an integer mask (`i64`) identifying lanes with `true` predicate values. Declared only: the interpreter does not run it.
 - `simt_step.wave_count_bits` – returns an `i32` count of lanes whose predicate evaluates to `true`.
 - `simt_step.wave_mma` – fixed pedagogical subgroup MMA op. The current form takes three `f32` scalars per lane `(lhs, rhs, acc)` and executes a collective 2x2 matrix multiply-accumulate across exactly four participating lanes, returning one `f32` result per lane. This is the bootstrap form for interpreter semantics, not the final fragment-typed design.
 
@@ -41,7 +41,7 @@ Current interpreter restrictions for the WMMA ops:
 - `wmma_mma` currently requires identical fragment operands across the warp
 
 ### Synchronization & state
-- `simt_step.barrier` – synchronization barrier with optional `scope` / `memsem` enums.
+- `simt_step.barrier` – synchronization barrier with optional `scope` / `memsem` enums. The interpreter treats it (and `simt_step.fence`) as a no-op.
 - `simt_step.dispatch_thread_id` – yields the dispatch-space thread id; the result
   type matches the builtin usage (scalar or vector).
 - `simt_step.group_thread_id` – yields the workgroup-local thread id in the form
@@ -50,7 +50,6 @@ Current interpreter restrictions for the WMMA ops:
   grid (typically a three-component vector).
 - `simt_step.group_index` – returns the flattened workgroup index (scalar).
 - `simt_step.lane_id` – yields the current lane identifier as `index`.
-- `simt_step.active_mask` – exposes the current active mask as `i64` (will become `simt_step.mask`).
 
 ### Memory (placeholders)
 - `simt_step.mem_load` – load from the supplied address operand, yielding a value of arbitrary type.
@@ -63,10 +62,10 @@ Current interpreter restrictions for the WMMA ops:
 - `simt_step.buffer.atomic_and` / `.or` / `.xor` – atomic bitwise operations returning the previous element value.
 
 ### Extension hook
-- `simt_step.custom` – plugin-defined instruction. Requires an `instr` string attribute and optional `params` dictionary; operands/results are variadic and unconstrained.
+- `simt_step.custom` – plugin-defined instruction. Requires an `instr` string attribute and optional `params` dictionary; operands/results are variadic and unconstrained. The interpreter does not run it.
 
 ### Structured control flow
-- `simt_step.switch` – structured multi-way branch. Operands are the selector followed by the initial values for each carried result. The op yields the carried values plus three bookkeeping flags `(matchSeen, fallthroughActive, switchDone)` that track fallthrough and termination state. The `case_values` dense array attribute records the integral selector values associated with each case; the final entry corresponds to the default arm. The region now contains one block per case (plus optional default) and each block terminates with `simt_step.yield`, making the control-flow structure explicit.
+- `simt_step.switch` – structured multi-way branch. Operands are the selector followed by the initial values for each carried result; the results are the carried values. The region has one block per case plus the default block, and `default_index` names the default block. `case_values` lists the selector value of each non-default block, in block order, so it has one entry fewer than the region has blocks. Each block ends with `simt_step.yield`; `yield {fallthrough = true}` continues into the next block. Execution semantics are in `Design.md`.
 
 ---
 

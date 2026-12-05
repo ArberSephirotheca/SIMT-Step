@@ -1,35 +1,165 @@
-# SIMT-Step Semantics Framework (C++20 + MLIR)
+# SIMT-Step Design
 
-## Purpose
-A **unified, language-agnostic framework** to represent and execute GPU SIMT semantics in modern C++ using MLIR + LLVM libraries. See `docs/DIALECT_DESIGN.md` for the design sketch, `docs/SimtStepDialect.md` for the `simt_step` surface.
+This file states the execution model that the code implements today. The code
+is the authority: when this file and the code disagree, fix this file in the
+same change. Line references are to commit `e3a0aafff`.
 
-- **Inputs (frontends):** HLSL and CUDA, extensible via plugins.  
-- **Core:** MLIR `simt_step` dialect + generic `simt.custom` op.  
-- **Semantics engines:** swappable effect-handlers (baseline, vendor-like, etc.).  
-- **Goal:** one place to define and evolve GPU semantics, independent of language or backend.
+## Components
 
----
+- **Dialect** (`include/simt-step/Dialect/SimtStep/SimtStep.td`): structured
+  control flow (`if`, `loop`, `switch` with `yield`, `condition`, `break`,
+  `continue`, `return`), thread ids, wave operations, and buffers.
+  `docs/SimtStepDialect.md` is the op reference.
+- **Importers** produce `simt_step` MLIR: `simt-hlsl-import`, and
+  `simt-cuda-import` for one narrow CUDA slice (see `docs/BUILD.md`).
+- **CPS interpreter** (`include/simt-step/semantics/CPSInterpreter.h`,
+  `lib/semantics/`) runs a module. `simt-step-runner` runs it once;
+  `simt-step-fuzz` generates programs and runs the determinism oracle.
+- **Raisers** (`simt-step-raise`, `simt-step-test-raiser`) emit CUDA/HIP, HLSL,
+  GLSL, and MSL, so a GPU run can be compared with the interpreter.
 
-## Scope (MVP)
-- **Frontends:** HLSL and CUDA, with plugin hooks.  
-- **Core dialect:** `simt_step` ops + `simt.custom`.  
-- **Engines:** Compiled oracle + interpreter.  
-- **Plugin system:** register new instructions, provide handlers, add shims.  
-- **Custom PLs:** possible via plugins.  
+## Threads and waves
 
----
+- A launch has N threads, split into waves (subgroups) of width W:
+  wave = t / W, lane = t mod W (`SimpleProgram.cpp:75-91`). Both N (in
+  `simt-step-runner`) and W are capped at 64. Masks are 64-bit lane sets.
+- There are no workgroups. `subgroup_id` is the wave index, `lane_id` is the
+  lane, and `dispatch_thread_id` is `wave * W + lane`.
+- Each wave has its own dynamic blocks, merge stack, and collective and sync
+  points (`ExecutionState.h:169-186`). Waves interact only through memory.
 
-## Workflow
+## Dynamic blocks
 
-```text
-        HLSL source             CUDA source             Custom PL (plugin)
-   + optional plugin calls   + optional plugin calls    + plugin syntax
-            │                         │                        │
-            ├─ HLSL frontend ─────────┼─ CUDA frontend ────────┤
-            ▼                         ▼                        ▼
-                Normalize → MLIR: simt_step + simt.custom
-                           (single source of truth)
-                     ┌──────────────┬───────────────┐
-                     │              │               │
-             Compile-time      Compiled oracle    Interpreter
-             specialization    (LLVM + runtime)   (effect handlers)
+A dynamic block is one dynamic instance of a region: an MLIR block plus a
+sequence id (`ExecutionState.h:37-44`). It carries three lane masks:
+
+- `activeMask`: lanes running in the block now.
+- `expectedMask`: lanes that can still reach the block. This is the participant
+  set of every collective in the block.
+- `completedMask`: lanes that finished the block.
+
+Sequence ids: an `if` gives then = parent + 1 and else = parent + 2; switch
+case i is parent + 1 + i; each dynamic loop instance gets a 2^20 slab with base
+b, and iteration i uses prepare = b + 2i and body = b + 2i + 1; a callee body
+gets one root per (caller block, call op).
+
+**Invariant:** a lane stays in a block's `expectedMask` until it can no longer
+reach the block, because it took another branch, left the loop or switch,
+returned, or completed.
+
+## Scheduling
+
+- One step runs one lane until it suspends on an effect (a collective or a
+  sync point), splits at a control op, or halts
+  (`CPSInterpreter.h:301-321`, `4364-4480`).
+- **Invariant:** each lane has at most one live continuation. `pushReady` bumps
+  the lane's epoch, and the queue drops older entries for that lane
+  (`CPSInterpreter.h:4320`, `4735`).
+- The ready queue is FIFO by default, seeded by wave then lane. Random mode
+  picks a uniformly random entry with a seeded `std::mt19937_64`.
+  `simt-step-runner` always uses FIFO. `simt-step-fuzz` uses random mode with
+  `--random-schedule` or `--trials` > 1, maps schedule seed 0 to 1, and runs
+  trial i with seed + i.
+- Random choices go through `std::uniform_int_distribution`, whose output the
+  C++ standard leaves to the library. The same seed can give a different
+  schedule, and a different generated program in `simt-step-fuzz`, with libc++
+  (macOS) and libstdc++ (Linux).
+
+## Control flow and reconvergence
+
+- A lane never waits at a merge point. When it finishes a region, it resumes
+  the parent continuation at once (`handleReconvergence`,
+  `CPSInterpreter.h:5551-5559`). Reconvergence shows only through collectives:
+  an op after an `if`, `loop`, or `switch` runs in the parent block, whose
+  `expectedMask` still holds every lane that can reach it.
+- `if`: each lane evaluates the condition alone and enters then or else. With
+  no else, a lane with a false condition resumes the parent.
+- `loop`: `condition` true enters the body; false exits, and the lane resumes
+  after the loop at once. `yield` and `continue` go to the next iteration's
+  prepare block. Lanes in the same iteration share one dynamic block, so a
+  collective in a loop body counts only the lanes in that iteration.
+- `switch`: the first matching `case_values` entry picks the case; otherwise
+  `default_index`. `yield {fallthrough = true}` continues into the next case.
+- `break` targets the nearest enclosing loop or switch, skipping `if`;
+  `continue` targets the nearest loop.
+- `func.return` and `simt_step.return`: in a callee, the lane resumes the
+  caller after the call; in the kernel, the lane completes and leaves every
+  `expectedMask`.
+- Calls: recursion, external callees, and calls with more than one result are
+  fatal errors.
+
+The control-flow policy sets what happens before an `if`, `loop`, or `switch`:
+
+| Policy | Before the op |
+| --- | --- |
+| independent (default) | Nothing. Each lane splits when it reaches the op. |
+| `--collective-cf` | The lanes in the block's `expectedMask` meet, then all are evaluated and sent to the children together. Per-iteration loop conditions are not gated. |
+| `--sync-cf` | A barrier. After it, lanes split one at a time in scheduler order. |
+
+Under the independent and `--sync-cf` policies, a collective inside a branch
+sees only the lanes that entered the branch before it completed, so its result
+depends on the schedule. Use `--collective-cf` for warp-style (CUDA)
+semantics.
+
+## Subgroup operations
+
+- A wave op suspends the lane. Its participants are the block's
+  `expectedMask` at the first arrival. It completes when that many lanes have
+  arrived, or when the missing lanes leave the block. The result covers the
+  lanes that arrived. A lane that already ran the op in this block does not
+  join a later instance of it.
+- Interpreted: `wave_count_bits`, `wave_mma` (exactly 4 lanes), and the
+  `wmma_*` ops (width 32 and exactly 32 participants).
+- Declared but not interpreted: `wave_all`, `wave_any`, `wave_ballot`.
+
+## Memory
+
+- Buffers are one global map from resource to (index, value). Loading an
+  index that was never written is a fatal error.
+
+| Policy | Buffer loads and stores |
+| --- | --- |
+| independent (default) | Each access happens in the lane's own step. Racing results depend on the schedule. |
+| `--collective-mem` | The lanes meet; loads read together, and stores apply in ascending lane order (the highest lane wins). |
+| `--sync-mem` | A barrier, then each lane accesses memory in scheduler order. A store's value is captured before the barrier. |
+
+## Not implemented
+
+- `simt_step.barrier` and `simt_step.fence` print "unsupported op" and do
+  nothing. `simt_step.custom` is not interpreted.
+- An unsupported op, a division by zero, or an operand that fails to evaluate
+  does not fail the run. The interpreter prints a message, treats a failed
+  condition as false and a failed switch selector as 0, and continues.
+- There is no step limit. Deadlock is found only when the ready queue is
+  empty: pending collectives or sync points, or lanes that did not return,
+  fail the run (`SimpleProgram.cpp:138-236`).
+
+## Determinism oracle
+
+`simt-step-fuzz --run --trials K` runs trial 0 with the base schedule seed and
+compares trials 1 to K-1 with it (`tools/simt-step-fuzz/main.cpp:549-572`).
+
+- By default it compares per-lane completion only. Kernels are void and
+  `func.return` records no value, so this checks that every trial finishes
+  without an error.
+- With `--oracle-check-buffers`, or a memory policy other than independent,
+  it also compares every written buffer entry, cast to int64.
+
+## Known defects
+
+Found on 2026-12-04; each was reproduced. Remove an entry when its fix lands.
+
+1. `break` out of a `switch` inside a `loop` removes the lane from the
+   enclosing blocks' expected masks (`shrinkExpectedForLane` in
+   `handleSwitchBreakInternal`, `CPSInterpreter.h:3768`). Its continuation
+   after the loop is then dropped, and the run fails with "lane did not
+   return" when lanes leave the loop at different iterations.
+2. A late arrival at a collective opens a new instance while the old one
+   still holds results (`ensureCollectiveEpochForLane`,
+   `CPSInterpreter.h:900-902`). Two late lanes can then wait for each other.
+   Reproduce: `simt-step-fuzz --seed=4 --run --trials=4 --lanes=8 --subgroup-width=4`.
+3. Under `--collective-mem`, `buffer.store` takes its participants from
+   `activeMask` instead of `expectedMask` (`SimpleSemantics.cpp:605-606`), so
+   stored values still depend on the schedule, even with `--collective-cf`.
+4. `--sync-mem` sync points are keyed by op only and fix their expected mask
+   at the first arrival (`CPSInterpreter.h:4647`). They can deadlock.

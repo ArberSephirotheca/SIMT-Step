@@ -8,10 +8,10 @@ See `docs/BUILD.md` for the full instructions.
 
 ## Design Notes
 
-- `docs/LEAN_DRF_FORMALIZATION.md` describes the planned DRF-style formalization
-  for subgroup control-flow semantics.
-- `docs/MMA_IMPLEMENTATION_CHECKLIST.md` is the ordered handoff checklist for
-  adding subgroup MMA support to the SIMT-Step dialect and interpreter.
+- `Design.md` states the execution model and the interpreter's semantic rules.
+- `docs/README.md` lists each document and whether it is a reference, a guide,
+  a plan, or a historical note.
+- `AGENTS.md` holds the rules for contributors and coding agents.
 
 ## Fuzzing + CUDA regression workflow
 
