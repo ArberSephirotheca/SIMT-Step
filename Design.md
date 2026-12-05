@@ -134,7 +134,7 @@ semantics.
 | Policy | Buffer loads and stores |
 | --- | --- |
 | independent (default) | Each access happens in the lane's own step. Racing results depend on the schedule. |
-| `--collective-mem` | The lanes meet; loads read together, and stores apply in ascending lane order (the highest lane wins). |
+| `--collective-mem` | The lanes that can still reach the op meet; loads read together, and stores apply in ascending lane order (the highest lane wins). |
 | `--sync-mem` | A barrier, then each lane accesses memory in scheduler order. A store's value is captured before the barrier. |
 
 ## Not implemented
@@ -177,17 +177,18 @@ Found on 2026-12-04 unless noted; each was reproduced. Remove an entry when its 
    still holds results (`ensureCollectiveEpochForLane`,
    `CPSInterpreter.h:900-902`). Two late lanes can then wait for each other.
    Reproduce: `simt-step-fuzz --seed=4 --run --trials=4 --lanes=8 --subgroup-width=4`.
-2. Under `--collective-mem`, `buffer.store` takes its participants from
-   `activeMask` instead of `expectedMask` (`SimpleSemantics.cpp:605-606`), so
-   stored values still depend on the schedule, even with `--collective-cf`.
-3. `--sync-mem` sync points are keyed by op only and fix their expected mask
-   at the first arrival (`CPSInterpreter.h:4647`). They can deadlock.
-4. Under `--sync-cf`, a lane that reaches an `if` or `switch` after its control
+2. `--sync-mem` sync points are keyed by op only and fix their expected mask
+   at the first arrival (`CPSInterpreter.h:4647`). Lanes that reach two
+   instances of the same op at once, for example a helper's store called
+   from both branches of an `if`, share one sync point and can deadlock (6 of
+   40 random schedules). For the same reason, a `--sync-mem` store still takes
+   only the running lanes as participants, unlike a `--collective-mem` store.
+3. Under `--sync-cf`, a lane that reaches an `if` or `switch` after its control
    epoch opened skips the whole op (`gateSynchronousOp`). The values the op
    would define are missing, so later ops that use them are skipped with
    "unsupported SSA value", and the result depends on the schedule. Found on
    2026-12-05.
-5. Under the independent policy, a loop inside an `if` or a switch case can
+4. Under the independent policy, a loop inside an `if` or a switch case can
    deadlock on some schedules, with no `continue` or `break`. Example:
    `if (tid != 0) { loop { wave_count_bits } }` followed by a collective
    deadlocks on 1 of 40 random schedules. A collective in a new instance of
