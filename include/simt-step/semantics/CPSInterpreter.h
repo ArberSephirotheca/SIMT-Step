@@ -3803,8 +3803,10 @@ private:
             shrinkExpectedForSubtree(wave, waveCtx, caseKeyAt(idx), lane);
 
         // The lane skips the reconvergence of the regions it breaks out of,
-        // such as the if that holds the break. Pop their merge entries once no
-        // lane is left to finish them, with handleReconvergence's condition.
+        // such as the if that holds the break. Pop every non-loop merge entry
+        // under the pruned cases that is finished: all expected lanes have
+        // completed, or no lane is expected any more. A lane inside a region
+        // always stays in its entry's expected mask, so no live entry goes.
         llvm::erase_if(waveCtx.mergeStack, [&](const auto &mergeEntry) {
             if (mergeEntry.loopFrame ||
                 (mergeEntry.expectedMask != 0 &&
