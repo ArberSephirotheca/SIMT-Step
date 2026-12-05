@@ -186,9 +186,11 @@ Found on 2026-12-04 unless noted; each was reproduced. Remove an entry when its 
    would define are missing, so later ops that use them are skipped with
    "unsupported SSA value", and the result depends on the schedule. Found on
    2026-12-05.
-5. Under the independent policy, a loop inside a switch inside a loop can
-   deadlock on some schedules (6 of 30 seeds in the reproducer, with no
-   `continue` or `break`). A collective in a new instance of the inner loop
-   expects a lane that has already left the loop, while that lane waits at a
-   collective in the outer body. Suspected cause: a loop frame that was
-   already popped is created again for a late lane. Found on 2026-12-05.
+5. Under the independent policy, a loop inside an `if` or a switch case can
+   deadlock on some schedules, with no `continue` or `break`. Example:
+   `if (tid != 0) { loop { wave_count_bits } }` followed by a collective
+   deadlocks on 1 of 40 random schedules. A collective in a new instance of
+   the loop expects a lane that has already left it, while that lane waits at
+   the later collective. Suspected cause: a loop frame that was already popped
+   is created again for a late lane. Reproducing it needs random schedules,
+   which `simt-step-runner` does not offer yet. Found on 2026-12-05.
