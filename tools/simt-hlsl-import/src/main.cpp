@@ -15,6 +15,7 @@
 #include "mlir/IR/MLIRContext.h"
 #include "mlir/Pass/PassManager.h"
 #include "mlir/IR/OperationSupport.h"
+#include "mlir/IR/Verifier.h"
 
 #include "llvm/Support/CommandLine.h"
 #include "llvm/Support/InitLLVM.h"
@@ -128,7 +129,9 @@ int main(int argc, char **argv) {
       op->removeAttr("simt.normalized.loop_terminators");
     });
 
-  if (failed(module.verify())) {
+  // ModuleOp::verify() checks only the module op itself; mlir::verify walks
+  // every nested op.
+  if (failed(mlir::verify(module))) {
     llvm::errs() << "simt-hlsl-import: generated IR failed to verify\n";
     module.dump();
     return 1;

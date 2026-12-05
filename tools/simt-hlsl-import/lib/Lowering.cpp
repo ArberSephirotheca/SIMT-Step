@@ -461,15 +461,14 @@ struct EmitInterpreter
         }
       }
 
+      // Lanes that skip a missing else fall through, so the if terminates
+      // its parent only when an explicit else terminates too.
       bool thenTerminated =
           thenCtxStorage && thenCtxStorage->emittedTerminator;
-      bool elseTerminated = false;
-      if (hasElseBranch)
-        elseTerminated = elseCtxStorage && elseCtxStorage->emittedTerminator;
-      else if (!needsElseRegion)
-        elseTerminated = true;
+      bool elseTerminated =
+          hasElseBranch && elseCtxStorage && elseCtxStorage->emittedTerminator;
 
-      if (thenTerminated && (!needsElseRegion || elseTerminated))
+      if (thenTerminated && elseTerminated)
         parent.emittedTerminator = true;
 
       return !parent.failed;
@@ -1505,14 +1504,12 @@ struct AnalysisInterpreter
           return false;
       }
 
+      // Lanes that skip a missing else fall through, so the if terminates
+      // its parent only when an explicit else terminates too.
       bool thenTerminated =
           thenCtxStorage && thenCtxStorage->emittedTerminator;
-      bool elseTerminated = false;
-      if (hasElseBranch) {
-        elseTerminated = elseCtxStorage && elseCtxStorage->emittedTerminator;
-      } else if (!needsElseRegion) {
-        elseTerminated = true;
-      }
+      bool elseTerminated =
+          hasElseBranch && elseCtxStorage && elseCtxStorage->emittedTerminator;
 
       if (thenTerminated && elseTerminated)
         parent.emittedTerminator = true;
@@ -2055,6 +2052,16 @@ void EmitInterpreter::emitReturn(std::optional<mlir::Value> value,
   bool expectsValue = static_cast<bool>(ctx.returnType) &&
                       !mlir::isa<mlir::NoneType>(ctx.returnType);
   mlir::Location mlirLoc = resolveLoc(loc, ctx);
+  // func.return may only end the function body. A return nested in an if or
+  // loop region uses simt_step.return, which carries no value. A switch case
+  // block must end with simt_step.yield, so a return there is rejected.
+  mlir::Operation *parentOp = ctx.builder.getBlock()->getParentOp();
+  if (mlir::isa<simt::dialect::SwitchOp>(parentOp)) {
+    signalError(ctx, loc,
+                "return directly inside a switch case is not supported");
+    return;
+  }
+  bool nested = !mlir::isa<mlir::func::FuncOp>(parentOp);
 
   if (value) {
     if (!expectsValue) {
@@ -2065,13 +2072,21 @@ void EmitInterpreter::emitReturn(std::optional<mlir::Value> value,
       signalError(ctx, loc, "return type mismatch");
       return;
     }
+    if (nested) {
+      signalError(ctx, loc,
+                  "return with a value inside control flow is not supported");
+      return;
+    }
     ctx.builder.create<mlir::func::ReturnOp>(mlirLoc, *value);
   } else {
     if (expectsValue) {
       signalError(ctx, loc, "missing return value");
       return;
     }
-    ctx.builder.create<mlir::func::ReturnOp>(mlirLoc);
+    if (nested)
+      ctx.builder.create<simt::dialect::ReturnOp>(mlirLoc);
+    else
+      ctx.builder.create<mlir::func::ReturnOp>(mlirLoc);
   }
   ctx.emittedTerminator = true;
 }
@@ -3741,11 +3756,6 @@ static bool lowerStatement(const clang::Stmt *stmt, LoweringContext &ctx,
         return false;
       retValue = value;
     }
-    if (!ctx.switchStack.empty()) {
-      SwitchFrame &frame = ctx.switchStack.back();
-      if (frame.analysisOnly && frame.metadata && frame.activeCase)
-        frame.activeCase->hasReturn = true;
-    }
     interp.emitReturn(retValue, makeSourceLoc(ret, ctx));
     return !ctx.failed;
   }
@@ -4310,8 +4320,9 @@ static bool lowerSwitchStmt(const clang::SwitchStmt *switchStmt,
                  return lhs < rhs;
                });
 
-    if (!analysisCtx.emittedTerminator && !caseMeta.hasBreak &&
-        !caseMeta.hasReturn) {
+    // A top-level return sets emittedTerminator; a return nested in an if
+    // leaves the other lanes to fall through.
+    if (!analysisCtx.emittedTerminator && !caseMeta.hasBreak) {
       caseMeta.hasFallthrough = true;
       if (caseIndex + 1 < cases.size())
         caseMeta.fallthroughIndex = caseIndex + 1;
@@ -4684,7 +4695,13 @@ public:
     if (ctx.failed)
       return false;
 
-    if (!ctx.emittedTerminator) {
+    // An if whose branches all return sets emittedTerminator, but the body
+    // block still ends with that if, so check the block itself.
+    mlir::Block *bodyBlock = ctx.builder.getBlock();
+    bool hasTerminator =
+        !bodyBlock->empty() &&
+        bodyBlock->back().hasTrait<mlir::OpTrait::IsTerminator>();
+    if (!hasTerminator) {
       bool expectsValue = static_cast<bool>(ctx.returnType) &&
                           !mlir::isa<mlir::NoneType>(ctx.returnType);
       if (expectsValue) {
