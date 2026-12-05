@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <random>
+#include <type_traits>
 
 namespace {
 
@@ -16,8 +17,21 @@ template <class T> void expectEq(const char *what, int i, T got, T want) {
     if (got == want)
         return;
     ++failures;
-    std::fprintf(stderr, "%s[%d]: got %.17g, want %.17g\n", what, i,
-                 static_cast<double>(got), static_cast<double>(want));
+    if constexpr (std::is_integral_v<T>)
+        std::fprintf(stderr, "%s[%d]: got %lld, want %lld\n", what, i,
+                     static_cast<long long>(got), static_cast<long long>(want));
+    else
+        std::fprintf(stderr, "%s[%d]: got %a, want %a\n", what, i,
+                     static_cast<double>(got), static_cast<double>(want));
+}
+
+void expectEq(const char *what, int i, std::uint64_t got, std::uint64_t want) {
+    if (got == want)
+        return;
+    ++failures;
+    std::fprintf(stderr, "%s[%d]: got %llu, want %llu\n", what, i,
+                 static_cast<unsigned long long>(got),
+                 static_cast<unsigned long long>(want));
 }
 
 } // namespace

@@ -25,7 +25,7 @@ UInt uniformBelow(std::mt19937_64 &eng, UInt range) {
     if (range == 1)
         return 0;
     constexpr unsigned digits = std::numeric_limits<UInt>::digits;
-    unsigned w = digits - std::countl_zero(range) - 1;
+    unsigned w = digits - static_cast<unsigned>(std::countl_zero(range)) - 1u;
     if ((range & (std::numeric_limits<UInt>::max() >> (digits - w))) != 0)
         ++w;
     const std::uint64_t mask = ~std::uint64_t{0} >> (64 - w);

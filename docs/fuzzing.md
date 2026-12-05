@@ -65,9 +65,10 @@ The generator and the interpreter's random scheduler draw through
 `include/simt-step/core/PortableRandom.h` instead of a standard distribution,
 whose output the C++ standard leaves to the library. The header reproduces
 libc++'s algorithms, which the suites were first generated with, so every
-platform generates the same suites; the `portable_random` CTest checks this.
-`tools/simt-step-fuzz/check_suites.sh` regenerates the first 50 tests of each
-suite and compares them with `suites.sha256`; CI runs it.
+platform generates the same suites. The `portable_random` CTest compares the
+draws with values from libc++, and `tools/simt-step-fuzz/check_suites.sh`
+regenerates the first 50 tests of each suite and compares them with
+`suites.sha256`; CI runs both on Linux.
 
 `fuzz-tests_uniform` and `fuzz-tests-switch-subgroup` regenerate byte for byte
 the copies that were tracked up to commit `e3a0aafff`. The tracked

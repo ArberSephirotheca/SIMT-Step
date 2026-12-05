@@ -63,8 +63,12 @@ returned, or completed.
 - Random choices go through `simt::core::uniformIndex`
   (`include/simt-step/core/PortableRandom.h`), not a standard distribution,
   whose output the C++ standard leaves to the library. It reproduces libc++'s
-  `uniform_int_distribution`, so a seed gives the same schedule on every
+  `uniform_int_distribution`, so a seed gives the same random choices on every
   platform. The program generator in `simt-step-fuzz` draws the same way.
+  One ordering is not fixed: when several collectives release in one sweep,
+  their continuations enter the queue in the order of a map keyed by hashes
+  that include block addresses, so the schedule can still differ between runs
+  in that case.
 
 ## Control flow and reconvergence
 
