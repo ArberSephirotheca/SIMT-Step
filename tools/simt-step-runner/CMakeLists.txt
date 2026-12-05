@@ -23,5 +23,5 @@ if (Python3_Interpreter_FOUND)
     add_test(NAME runner_programs
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test/run_tests.py)
     set_tests_properties(runner_programs PROPERTIES
-        ENVIRONMENT "SIMT_BUILD_DIR=${CMAKE_BINARY_DIR}")
+        ENVIRONMENT "SIMT_STEP_RUNNER=$<TARGET_FILE:simt-step-runner>")
 endif()

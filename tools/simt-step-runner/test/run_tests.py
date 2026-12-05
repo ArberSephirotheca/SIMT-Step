@@ -20,8 +20,9 @@ import sys
 import unittest
 
 HERE = Path(__file__).resolve().parent
-BUILD = Path(os.environ.get("SIMT_BUILD_DIR", HERE.parents[2] / "build"))
-RUNNER = BUILD / "tools/simt-step-runner/simt-step-runner"
+RUNNER = Path(os.environ.get(
+    "SIMT_STEP_RUNNER",
+    HERE.parents[2] / "build/tools/simt-step-runner/simt-step-runner"))
 POLICY_FLAGS = {"independent": [], "collective-cf": ["--collective-cf"],
                 "sync-cf": ["--sync-cf"]}
 ENTRY = re.compile(r"buf\d+\[\d+\] = -?\d+")
@@ -48,9 +49,10 @@ class RunnerPrograms(unittest.TestCase):
                     result = subprocess.run(
                         [str(RUNNER), *args, *POLICY_FLAGS[policy], str(program)],
                         text=True, capture_output=True, timeout=60)
-                    output = result.stdout + result.stderr
-                    self.assertEqual(result.returncode, 0, output[-2000:])
-                    got = sorted(ENTRY.findall(output))
+                    self.assertEqual(result.returncode, 0,
+                                     (result.stdout + result.stderr)[-2000:])
+                    # Memory goes to stdout; stderr may carry debug output.
+                    got = sorted(ENTRY.findall(result.stdout))
                     self.assertEqual(got, want)
 
 

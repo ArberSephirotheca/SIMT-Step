@@ -3743,6 +3743,15 @@ private:
         const llvm::SmallVector<const mlir::Block *, 4> caseBlocks =
             entry.switchFrame->caseBlocks;
 
+        // The lane no longer falls through into a later case of this switch.
+        auto &pendingCases = entry.switchFrame->pendingCases;
+        if (auto pendingIt = pendingCases.find(lane);
+            pendingIt != pendingCases.end()) {
+            if (auto *pendingBlock = getBlock(waveCtx, pendingIt->second))
+                pendingBlock->continuations.erase(lane);
+            pendingCases.erase(pendingIt);
+        }
+
         auto parentIt = waveCtx.blocks.find(parentKey);
         if (parentIt != waveCtx.blocks.end()) {
             auto &parentEnv = parentIt->second.valueEnvs[lane];
@@ -3767,8 +3776,9 @@ private:
             caseKey = *caseCtx->parentKey;
         }
         if (caseKey.sequenceId < baseSeq ||
-            caseKey.sequenceId - baseSeq >= caseBlocks.size())
-            llvm::report_fatal_error("handleSwitchBreak: case index out of range");
+            caseKey.sequenceId - baseSeq >= caseBlocks.size() ||
+            caseKey.block != caseBlocks[caseKey.sequenceId - baseSeq])
+            llvm::report_fatal_error("handleSwitchBreak: break is not in a case of its switch");
         const unsigned caseIdx = caseKey.sequenceId - baseSeq;
 
         if (EnableCPSDebugLogs) {
@@ -3785,24 +3795,27 @@ private:
         // from every later case it could fall into, as handleSwitchYield does
         // when a case ends. The switch's parent and the blocks around it keep
         // the lane, so its continuation after the switch stays live.
+        auto caseKeyAt = [&](unsigned idx) {
+            return DynamicBlockKey{caseBlocks[idx],
+                                   static_cast<std::uint32_t>(baseSeq + idx)};
+        };
         for (unsigned idx = caseIdx; idx < caseBlocks.size(); ++idx)
-            shrinkExpectedForSubtree(
-                wave, waveCtx,
-                DynamicBlockKey{caseBlocks[idx],
-                                static_cast<std::uint32_t>(baseSeq + idx)},
-                lane);
-        for (auto &mergeEntry : waveCtx.mergeStack) {
-            if (!mergeEntry.switchFrame || !(mergeEntry.parent == parentKey) ||
-                mergeEntry.switchFrame->baseSeq != baseSeq)
-                continue;
-            auto &pendingCases = mergeEntry.switchFrame->pendingCases;
-            if (auto pendingIt = pendingCases.find(lane);
-                pendingIt != pendingCases.end()) {
-                if (auto *pendingBlock = getBlock(waveCtx, pendingIt->second))
-                    pendingBlock->continuations.erase(lane);
-                pendingCases.erase(pendingIt);
-            }
-        }
+            shrinkExpectedForSubtree(wave, waveCtx, caseKeyAt(idx), lane);
+
+        // The lane skips the reconvergence of the regions it breaks out of,
+        // such as the if that holds the break. Pop their merge entries once no
+        // lane is left to finish them, with handleReconvergence's condition.
+        llvm::erase_if(waveCtx.mergeStack, [&](const auto &mergeEntry) {
+            if (mergeEntry.loopFrame ||
+                (mergeEntry.expectedMask != 0 &&
+                 mergeEntry.completedMask != mergeEntry.expectedMask))
+                return false;
+            for (unsigned idx = caseIdx; idx < caseBlocks.size(); ++idx)
+                if (isDynamicDescendant(waveCtx, mergeEntry.parent,
+                                        caseKeyAt(idx)))
+                    return true;
+            return false;
+        });
 
         // Resume after the switch and pop its merge entry once every lane is
         // done, exactly as for a case that ends normally.
