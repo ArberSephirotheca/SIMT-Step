@@ -6,8 +6,8 @@ results with optional float tolerances.
 
 ## Build
 
-This target requires the CUDA toolkit (NVRTC + driver API). If you want to skip
-building it, configure with `-DSIMT_STEP_BUILD_CUDA_TEST=OFF`.
+This target requires the CUDA toolkit (NVRTC + driver API), so it is off by
+default. To build it, configure with `-DSIMT_STEP_BUILD_CUDA_TEST=ON`.
 
 ## Usage
 

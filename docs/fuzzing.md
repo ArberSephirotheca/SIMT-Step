@@ -307,9 +307,10 @@ This will:
 - write `cuda-tests/test_*.cuda`,
 - copy `test_*.yaml` next to each script when present (predicate-buffer / prefill buffers).
 
-Run the scripts on GPU:
+Run the scripts on GPU (the harness needs the CUDA toolkit):
 
 ```sh
+cmake -S . -B build -DSIMT_STEP_BUILD_CUDA_TEST=ON
 cmake --build build -j --target simt-cuda-test
 build/tools/simt-cuda-test/simt-cuda-test \
   --batch cuda-tests \

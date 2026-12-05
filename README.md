@@ -35,7 +35,8 @@ python3 tools/simt-cuda-test/generate_cuda_tests.py \
   --mlir-dir fuzz-tests \
   --out-dir cuda-tests
 
-# 3) Run the CUDA scripts on GPU and emit a CSV report.
+# 3) Run the CUDA scripts on GPU and emit a CSV report (needs the CUDA toolkit).
+cmake -S . -B build -DSIMT_STEP_BUILD_CUDA_TEST=ON
 cmake --build build -j --target simt-cuda-test
 build/tools/simt-cuda-test/simt-cuda-test \
   --batch cuda-tests \
