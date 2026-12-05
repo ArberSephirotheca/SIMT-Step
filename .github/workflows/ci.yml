@@ -23,10 +23,25 @@ jobs:
             libclang-21-dev clang-tools-21 libpolly-21-dev ninja-build \
             zlib1g-dev libzstd-dev libxml2-dev libedit-dev libffi-dev libncurses-dev
 
-      # simt-hlsl-import takes Clang's HLSL headers from the resource dir of
-      # the first `clang` on PATH, so that clang must be the packaged 21.
+      # simt-hlsl-import passes the resource dir of the first `clang` on PATH
+      # to its Clang 21 libraries, so that clang must be the packaged 21.
       - name: Put LLVM 21 tools first on PATH
         run: echo /usr/lib/llvm-21/bin >> "$GITHUB_PATH"
+
+      # Packaged clang 21 ships no HLSL headers, so simt-hlsl-import falls back
+      # to llvm-project/clang/lib/Headers. Fetch only that directory of the
+      # pinned submodule commit instead of the whole LLVM checkout.
+      - name: Fetch Clang HLSL headers from the llvm-project submodule
+        run: |
+          sha=$(git ls-tree HEAD llvm-project | awk '{print $3}')
+          url=$(git config -f .gitmodules submodule.llvm-project.url | sed 's#^git@github.com:#https://github.com/#')
+          mkdir -p llvm-project
+          git -C llvm-project init -q
+          git -C llvm-project remote add origin "$url"
+          git -C llvm-project sparse-checkout set clang/lib/Headers
+          git -C llvm-project fetch -q --depth 1 --filter=blob:none origin "$sha"
+          git -C llvm-project checkout -q FETCH_HEAD
+          test -f llvm-project/clang/lib/Headers/hlsl.h
 
       - name: Configure
         run: >-
