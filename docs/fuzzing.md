@@ -35,10 +35,14 @@ Outputs:
 
 The MSL and GLSL multi-suite scripts read three suites from the repo root by
 default. The suites are not tracked in git. When you pull or check out a
-commit that removed them, git deletes your local copies too; extract them from
-history with `git archive e3a0aafff fuzz-tests_uniform
-fuzz-tests-switch-subgroup fuzz-tests-switch-no-subgroup | tar -x`, or
-generate them with:
+commit that removed them, git deletes your local copies too. Extract the exact
+files from history:
+
+```sh
+git archive e3a0aafff fuzz-tests_uniform fuzz-tests-switch-subgroup fuzz-tests-switch-no-subgroup | tar -x
+```
+
+Or generate them:
 
 ```sh
 cmake --build build -j --target simt-step-fuzz

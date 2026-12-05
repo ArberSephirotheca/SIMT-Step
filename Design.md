@@ -135,8 +135,8 @@ semantics.
 - Every other op prints "unsupported op" and produces no value. Examples are
   `buffer.atomic_*`, `group_thread_id`, `group_id`, `group_index`, `mask_*`,
   `mem_load`, `mem_store`, `barrier`, `fence`, `custom`, and arith ops such as
-  `subi`, `divsi`, and `xori`. An op that uses a missing value is skipped, so
-  a store can silently not happen.
+  `subi`, `divsi`, and `xori`. An op that uses a missing value is skipped
+  with "unsupported SSA value", so a store may not happen.
 - None of this fails the run. `remsi` by zero also produces no value, without
   a message. A condition that fails to evaluate counts as false, and a switch
   selector that fails counts as 0.
