@@ -125,11 +125,21 @@ semantics.
 
 ## Not implemented
 
-- `simt_step.barrier` and `simt_step.fence` print "unsupported op" and do
-  nothing. `simt_step.custom` is not interpreted.
-- An unsupported op, a division by zero, or an operand that fails to evaluate
-  does not fail the run. The interpreter prints a message, treats a failed
-  condition as false and a failed switch selector as 0, and continues.
+- Besides the structured control-flow ops, the interpreter runs only the ops
+  that `SimpleSemantics::evalOperation` dispatches
+  (`SimpleSemantics.cpp:64-151`): `dispatch_thread_id`, `lane_id`,
+  `subgroup_id`, `buffer.load`, `buffer.store`, the wave ops listed above,
+  `func.call`, `func.return`, `simt_step.return`, and the arith ops
+  `constant`, `addi`, `muli`, `remsi`, `andi`, `ori`, `cmpi`, `select`, and
+  `index_cast`.
+- Every other op prints "unsupported op" and produces no value. Examples are
+  `buffer.atomic_*`, `group_thread_id`, `group_id`, `group_index`, `mask_*`,
+  `mem_load`, `mem_store`, `barrier`, `fence`, `custom`, and arith ops such as
+  `subi`, `divsi`, and `xori`. An op that uses a missing value is skipped, so
+  a store can silently not happen.
+- None of this fails the run. `remsi` by zero also produces no value, without
+  a message. A condition that fails to evaluate counts as false, and a switch
+  selector that fails counts as 0.
 - There is no step limit. Deadlock is found only when the ready queue is
   empty: pending collectives or sync points, or lanes that did not return,
   fail the run (`SimpleProgram.cpp:138-236`).

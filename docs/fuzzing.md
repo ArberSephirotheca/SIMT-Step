@@ -34,7 +34,11 @@ Outputs:
 ## Standard suites
 
 The MSL and GLSL multi-suite scripts read three suites from the repo root by
-default. The suites are not tracked in git; generate them with:
+default. The suites are not tracked in git. When you pull or check out a
+commit that removed them, git deletes your local copies too; extract them from
+history with `git archive e3a0aafff fuzz-tests_uniform
+fuzz-tests-switch-subgroup fuzz-tests-switch-no-subgroup | tar -x`, or
+generate them with:
 
 ```sh
 cmake --build build -j --target simt-step-fuzz

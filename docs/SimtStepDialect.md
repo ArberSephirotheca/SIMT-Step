@@ -19,6 +19,10 @@
 
 ## Operations
 
+The interpreter runs only part of this list; `Design.md` ("Not implemented")
+names the ops it runs. Among others, it does not run the `group_*` ids,
+`mem_load`/`mem_store`, the `buffer.atomic_*` ops, or the `mask_*` ops.
+
 ### Wave collectives
 - `simt_step.wave_all` – returns an `i1` indicating whether all active lanes satisfy the predicate. Declared only: the interpreter does not run it.
 - `simt_step.wave_any` – returns an `i1` indicating whether any active lane satisfies the predicate. Declared only: the interpreter does not run it.

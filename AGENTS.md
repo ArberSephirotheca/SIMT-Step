@@ -29,9 +29,12 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 cmake --build build --target check-simt-hlsl-import
 bash tools/simt-cuda-import/test/check_fixtures.sh build/tools/simt-cuda-import/simt-cuda-import
-cmake --build build --target format
 tools/simt-step-fuzz/check_suites.sh   # macOS only; see docs/fuzzing.md
 ```
+
+Format only the lines you change, for example with `git clang-format`. The
+repo has no `.clang-format`, so `cmake --build build --target format` rewrites
+most files; do not run it as part of a change.
 
 These checks run on the CPU. They validate the interpreter, the oracle, and
 source emission; they do not establish hardware behavior. GPU harnesses:
