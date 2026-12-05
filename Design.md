@@ -60,10 +60,11 @@ returned, or completed.
   `simt-step-runner` always uses FIFO. `simt-step-fuzz` uses random mode with
   `--random-schedule` or `--trials` > 1, maps schedule seed 0 to 1, and runs
   trial i with seed + i.
-- Random choices go through `std::uniform_int_distribution`, whose output the
-  C++ standard leaves to the library. The same seed can give a different
-  schedule, and a different generated program in `simt-step-fuzz`, with libc++
-  (macOS) and libstdc++ (Linux).
+- Random choices go through `simt::core::uniformIndex`
+  (`include/simt-step/core/PortableRandom.h`), not a standard distribution,
+  whose output the C++ standard leaves to the library. It reproduces libc++'s
+  `uniform_int_distribution`, so a seed gives the same schedule on every
+  platform. The program generator in `simt-step-fuzz` draws the same way.
 
 ## Control flow and reconvergence
 

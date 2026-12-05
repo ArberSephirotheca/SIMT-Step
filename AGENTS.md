@@ -29,7 +29,7 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 cmake --build build --target check-simt-hlsl-import
 bash tools/simt-cuda-import/test/check_fixtures.sh build/tools/simt-cuda-import/simt-cuda-import
-tools/simt-step-fuzz/check_suites.sh   # macOS only; see docs/fuzzing.md
+tools/simt-step-fuzz/check_suites.sh
 ```
 
 Match the indentation of the file you edit: `lib/semantics/` uses 4 spaces,

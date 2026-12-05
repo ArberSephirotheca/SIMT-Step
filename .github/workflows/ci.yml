@@ -66,9 +66,9 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: bash tools/simt-cuda-import/test/check_fixtures.sh build/tools/simt-cuda-import/simt-cuda-import
 
-      # tools/simt-step-fuzz/check_suites.sh is not run here: the generator
-      # uses std::uniform_*_distribution, so its programs, and the recorded
-      # digests, depend on the C++ standard library (libc++ on macOS).
+      - name: Standard fuzz suites
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: tools/simt-step-fuzz/check_suites.sh
 
       - name: HLSL importer lit tests
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}

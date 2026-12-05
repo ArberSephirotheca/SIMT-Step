@@ -61,14 +61,16 @@ seeds 0-9999. Every seed in that range passes the oracle, so the script caps
 oracle changed. Each suite takes about 15 minutes. Seed 0 maps to seed 1 in
 the pattern generator, so `test_000` and `test_001` are the same program.
 
-The generator draws through `std::uniform_*_distribution`, whose output depends
-on the C++ standard library. The same seed gives different programs with
-libc++ (macOS) and libstdc++ (Linux), so generate the suites on macOS.
-`tools/simt-step-fuzz/check_suites.sh` (macOS only) regenerates the first 50
-tests of each suite and compares them with `suites.sha256`.
+The generator and the interpreter's random scheduler draw through
+`include/simt-step/core/PortableRandom.h` instead of a standard distribution,
+whose output the C++ standard leaves to the library. The header reproduces
+libc++'s algorithms, which the suites were first generated with, so every
+platform generates the same suites; the `portable_random` CTest checks this.
+`tools/simt-step-fuzz/check_suites.sh` regenerates the first 50 tests of each
+suite and compares them with `suites.sha256`; CI runs it.
 
-On macOS, `fuzz-tests_uniform` and `fuzz-tests-switch-subgroup` regenerate
-byte for byte the copies that were tracked up to commit `e3a0aafff`. The tracked
+`fuzz-tests_uniform` and `fuzz-tests-switch-subgroup` regenerate byte for byte
+the copies that were tracked up to commit `e3a0aafff`. The tracked
 `fuzz-tests-switch-no-subgroup` does not: it is the February 2026 `fuzz-tests`
 corpus, and no committed generator reproduces it from its manifest options.
 To get the exact files that earlier runs used, extract them from history:
