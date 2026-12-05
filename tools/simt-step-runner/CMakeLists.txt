@@ -17,3 +17,11 @@ target_link_libraries(simt-step-runner
 mlir_check_link_libraries(simt-step-runner)
 
 install(TARGETS simt-step-runner RUNTIME DESTINATION bin)
+
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if (Python3_Interpreter_FOUND)
+    add_test(NAME runner_programs
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test/run_tests.py)
+    set_tests_properties(runner_programs PROPERTIES
+        ENVIRONMENT "SIMT_BUILD_DIR=${CMAKE_BINARY_DIR}")
+endif()

@@ -86,7 +86,9 @@ returned, or completed.
 - `switch`: the first matching `case_values` entry picks the case; otherwise
   `default_index`. `yield {fallthrough = true}` continues into the next case.
 - `break` targets the nearest enclosing loop or switch, skipping `if`;
-  `continue` targets the nearest loop.
+  `continue` targets the nearest loop. A switch break, also one nested in an
+  `if` inside the case, takes the lane out of the rest of its case and every
+  later case, and resumes it after the switch, as the end of a case does.
 - `func.return` and `simt_step.return`: in a callee, the lane resumes the
   caller after the call; in the kernel, the lane completes and leaves every
   `expectedMask`.
@@ -164,17 +166,12 @@ compares trials 1 to K-1 with it (`tools/simt-step-fuzz/main.cpp:549-572`).
 
 Found on 2026-12-04; each was reproduced. Remove an entry when its fix lands.
 
-1. `break` out of a `switch` inside a `loop` removes the lane from the
-   enclosing blocks' expected masks (`shrinkExpectedForLane` in
-   `handleSwitchBreakInternal`, `CPSInterpreter.h:3768`). Its continuation
-   after the loop is then dropped, and the run fails with "lane did not
-   return" when lanes leave the loop at different iterations.
-2. A late arrival at a collective opens a new instance while the old one
+1. A late arrival at a collective opens a new instance while the old one
    still holds results (`ensureCollectiveEpochForLane`,
    `CPSInterpreter.h:900-902`). Two late lanes can then wait for each other.
    Reproduce: `simt-step-fuzz --seed=4 --run --trials=4 --lanes=8 --subgroup-width=4`.
-3. Under `--collective-mem`, `buffer.store` takes its participants from
+2. Under `--collective-mem`, `buffer.store` takes its participants from
    `activeMask` instead of `expectedMask` (`SimpleSemantics.cpp:605-606`), so
    stored values still depend on the schedule, even with `--collective-cf`.
-4. `--sync-mem` sync points are keyed by op only and fix their expected mask
+3. `--sync-mem` sync points are keyed by op only and fix their expected mask
    at the first arrival (`CPSInterpreter.h:4647`). They can deadlock.
