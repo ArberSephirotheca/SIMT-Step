@@ -1,5 +1,22 @@
 # Building SIMT-Step (C++)
 
+## Clone
+
+The history holds about 900 MiB of generated files, such as old test binaries
+and fuzz corpora, that the current tree no longer tracks. A partial clone skips
+them and fetches an old file only when a command needs it, for example
+`git archive` of an old commit:
+
+```bash
+git clone --filter=blob:none https://github.com/ArberSephirotheca/SIMT-Step.git
+```
+
+This downloads about 7 MiB instead of 917 MiB. The `llvm-project` submodule is
+needed only to build LLVM from source; CMake can use any LLVM 21 install
+instead (see Configure).
+
+## LLVM
+
 The C++ tree assumes you have a recent out-of-tree LLVM/MLIR build (21.x or newer). Point CMake at the install prefix you produced when building LLVM. Throughout this guide the prefix is referenced via the shell variable `LLVM_PREFIX`; set it once to avoid hard-coded `/opt/llvm` paths:
 
 ```bash
