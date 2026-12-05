@@ -32,6 +32,7 @@ jobs:
           -DLLVM_DIR=/usr/lib/llvm-21/lib/cmake/llvm
           -DMLIR_DIR=/usr/lib/llvm-21/lib/cmake/mlir
           -DClang_DIR=/usr/lib/llvm-21/lib/cmake/clang
+          -DLLVM_EXTERNAL_LIT=/usr/lib/llvm-21/build/utils/lit/lit.py
 
       - name: Build
         id: build
