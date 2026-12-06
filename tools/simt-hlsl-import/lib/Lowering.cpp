@@ -21,6 +21,7 @@
 #include "mlir/IR/OwningOpRef.h"
 
 #include "llvm/ADT/SmallString.h"
+#include "llvm/ADT/StringSet.h"
 #include "clang/AST/ASTConsumer.h"
 #include "clang/AST/Attr.h"
 #include "clang/AST/Decl.h"
@@ -1262,6 +1263,30 @@ struct EmitInterpreter
     return oldValue;
   }
 
+  // A call to a helper function passes its arguments, then every global
+  // resource, as the helper's func.func expects.
+  Value emitCall(const clang::FunctionDecl *callee, llvm::ArrayRef<Value> args,
+                 mlir::Type resultType, simt_hlsl_import::SourceLoc loc) {
+    mlir::Location mlirLoc = resolveLoc(loc, ctx);
+    llvm::SmallVector<mlir::Value, 8> operands(args.begin(), args.end());
+    for (const clang::VarDecl *resource : ctx.globalResources) {
+      mlir::Value handle = ctx.valueMap.lookup(resource);
+      if (!handle) {
+        reportError(loc, "call is missing a global resource");
+        return mlir::Value();
+      }
+      operands.push_back(handle);
+      // The helper may write the resource, as a store would.
+      noteMutation(resource);
+    }
+    llvm::SmallVector<mlir::Type, 1> resultTypes;
+    if (resultType)
+      resultTypes.push_back(resultType);
+    auto call = ctx.builder.create<mlir::func::CallOp>(
+        mlirLoc, callee->getNameAsString(), resultTypes, operands);
+    return resultType ? call.getResult(0) : mlir::Value();
+  }
+
   Value emitWaveIntrinsic(simt_hlsl_import::WaveIntrinsic intrinsic,
                           llvm::ArrayRef<Value> operands,
                           mlir::Type resultType,
@@ -2000,6 +2025,18 @@ struct AnalysisInterpreter
     return result;
   }
 
+  Value emitCall(const clang::FunctionDecl *, llvm::ArrayRef<Value>,
+                 mlir::Type resultType, simt_hlsl_import::SourceLoc) {
+    for (const clang::VarDecl *resource : ctx.globalResources)
+      noteMutation(resource);
+    Value result;
+    if (resultType) {
+      result.setTypeHint(resultType);
+      result.setSym(makeSymValueForType(resultType));
+    }
+    return result;
+  }
+
   Value emitWaveIntrinsic(simt_hlsl_import::WaveIntrinsic,
                           llvm::ArrayRef<Value>, mlir::Type resultType,
                           simt_hlsl_import::SourceLoc) {
@@ -2436,6 +2473,27 @@ template <typename Interp>
 static std::optional<typename Interp::Value>
 lowerWaveIntrinsicCallInterp(const clang::CallExpr *call,
                              LoweringContext &ctx, Interp &interp);
+
+template <typename Interp>
+static std::optional<typename Interp::Value>
+lowerHelperCallInterp(const clang::CallExpr *call, LoweringContext &ctx,
+                      Interp &interp);
+
+// A function defined in the shader source, other than an entry point.
+// FunctionLoweringVisitor lowers each one that an entry point calls to a
+// func.func; intrinsics come from headers and are lowered elsewhere.
+static const clang::FunctionDecl *
+getHelperDefinition(const clang::FunctionDecl *fn,
+                    const clang::SourceManager *sm) {
+  if (!fn || !sm || fn->hasAttr<clang::HLSLShaderAttr>())
+    return nullptr;
+  const clang::FunctionDecl *def = fn->getDefinition();
+  if (!def || def->hasAttr<clang::HLSLShaderAttr>())
+    return nullptr;
+  if (!sm->isInMainFile(sm->getExpansionLoc(def->getLocation())))
+    return nullptr;
+  return def;
+}
 
 template <typename Interp>
 static std::optional<
@@ -3010,6 +3068,8 @@ static typename Interp::Value lowerExprInterp(const clang::Expr *expr,
       return *lowered;
     if (auto lowered = lowerWaveIntrinsicCallInterp(callExpr, ctx, interp))
       return *lowered;
+    if (auto lowered = lowerHelperCallInterp(callExpr, ctx, interp))
+      return *lowered;
   }
 
   if (const auto *binOp = llvm::dyn_cast<clang::BinaryOperator>(expr)) {
@@ -3295,6 +3355,45 @@ lowerWaveIntrinsicCallInterp(const clang::CallExpr *call, LoweringContext &ctx,
   }
 
   return std::nullopt;
+}
+
+template <typename Interp>
+static std::optional<typename Interp::Value>
+lowerHelperCallInterp(const clang::CallExpr *call, LoweringContext &ctx,
+                      Interp &interp) {
+  using ValueT = typename Interp::Value;
+
+  const clang::FunctionDecl *callee =
+      getHelperDefinition(call ? call->getDirectCallee() : nullptr,
+                          ctx.sourceManager);
+  if (!callee)
+    return std::nullopt;
+
+  auto diagLoc = makeSourceLoc(call, ctx);
+  for (const clang::ParmVarDecl *param : callee->parameters())
+    if (const auto *modifier = param->getAttr<clang::HLSLParamModifierAttr>();
+        modifier && modifier->isAnyOut()) {
+      interp.reportError(diagLoc, "out and inout parameters are not supported");
+      return std::optional<ValueT>(ValueT());
+    }
+  mlir::Type resultType;
+  if (!callee->getReturnType()->isVoidType()) {
+    resultType = convertType(callee->getReturnType(), ctx.builder);
+    if (!resultType || mlir::isa<mlir::NoneType>(resultType)) {
+      interp.reportError(diagLoc, "unsupported helper return type");
+      return std::optional<ValueT>(ValueT());
+    }
+  }
+
+  llvm::SmallVector<ValueT, 4> args;
+  args.reserve(call->getNumArgs());
+  for (const clang::Expr *arg : call->arguments()) {
+    ValueT value = lowerExprInterp(arg, ctx, interp);
+    if (!value || ctx.failed)
+      return std::optional<ValueT>(ValueT());
+    args.push_back(std::move(value));
+  }
+  return interp.emitCall(callee, args, resultType, diagLoc);
 }
 
 template <typename Interpreter>
@@ -4604,7 +4703,80 @@ public:
       return true;
 
     foundComputeShader = true;
+    if (!lowerFunction(decl))
+      return false;
+    return lowerHelpers(decl);
+  }
 
+  bool encounteredError() const { return !errorMessage.empty(); }
+  const std::string &error() const { return errorMessage; }
+  bool hasComputeShader() const { return foundComputeShader; }
+
+private:
+  // Every helper that fn calls directly, as its definition.
+  llvm::SmallVector<const clang::FunctionDecl *, 4>
+  calledHelpers(const clang::FunctionDecl *fn) {
+    struct Collector : clang::RecursiveASTVisitor<Collector> {
+      const clang::SourceManager *sm = nullptr;
+      llvm::SmallVector<const clang::FunctionDecl *, 4> callees;
+      bool VisitCallExpr(clang::CallExpr *call) {
+        if (const clang::FunctionDecl *def =
+                getHelperDefinition(call->getDirectCallee(), sm))
+          if (!llvm::is_contained(callees, def))
+            callees.push_back(def);
+        return true;
+      }
+    } collector;
+    collector.sm = &fn->getASTContext().getSourceManager();
+    if (const clang::Stmt *body = fn->getBody())
+      collector.TraverseStmt(const_cast<clang::Stmt *>(body));
+    return collector.callees;
+  }
+
+  // Lower every helper that the entry point reaches through calls, once
+  // each. The interpreter rejects recursion, and a func.func needs a unique
+  // name, so reject recursion and overloaded helpers here.
+  bool lowerHelpers(const clang::FunctionDecl *entry) {
+    enum class Mark { Visiting, Done };
+    llvm::DenseMap<const clang::FunctionDecl *, Mark> marks;
+    llvm::SmallVector<const clang::FunctionDecl *, 8> order;
+    std::function<bool(const clang::FunctionDecl *)> visit =
+        [&](const clang::FunctionDecl *fn) -> bool {
+      marks[fn] = Mark::Visiting;
+      for (const clang::FunctionDecl *callee : calledHelpers(fn)) {
+        auto it = marks.find(callee);
+        if (it != marks.end() && it->second == Mark::Visiting) {
+          recordError("recursive call to '" + callee->getNameAsString() +
+                      "' is not supported");
+          return false;
+        }
+        if (it == marks.end() && !visit(callee))
+          return false;
+      }
+      marks[fn] = Mark::Done;
+      if (fn != entry)
+        order.push_back(fn);
+      return true;
+    };
+    if (!visit(entry))
+      return false;
+
+    llvm::StringSet<> names;
+    for (const clang::FunctionDecl *helper : order) {
+      if (!names.insert(helper->getName()).second) {
+        recordError("overloaded helper '" + helper->getNameAsString() +
+                    "' is not supported");
+        return false;
+      }
+      if (!lowerFunction(helper))
+        return false;
+    }
+    return true;
+  }
+
+  // Lower one function to a func.func whose parameters are its own, then
+  // every global resource.
+  bool lowerFunction(const clang::FunctionDecl *decl) {
     auto name = decl->getNameAsString();
     mlir::Location loc = moduleBuilder.getUnknownLoc();
 
@@ -4623,6 +4795,12 @@ public:
     llvm::SmallVector<ThreadIdBuiltin, 4> paramBuiltinKinds;
     paramBuiltinKinds.reserve(decl->getNumParams());
     for (const clang::ParmVarDecl *param : decl->parameters()) {
+      if (const auto *modifier = param->getAttr<clang::HLSLParamModifierAttr>();
+          modifier && modifier->isAnyOut()) {
+        recordError("out and inout parameters are not supported in function '" +
+                    name + "'");
+        return false;
+      }
       mlir::Type type = convertType(param->getType(), moduleBuilder);
       if (!type || mlir::isa<mlir::NoneType>(type)) {
         recordError("unsupported parameter type in function '" + name + "'");
@@ -4682,6 +4860,7 @@ public:
                         resultTypes.empty() ? mlir::Type()
                                             : resultTypes.front(),
                         errorMessage, &sourceManager, &astContext);
+    ctx.globalResources = resourceDecls;
     auto entryArgs = entry->getArguments();
     size_t paramCount = decl->getNumParams();
     for (size_t index = 0; index < paramCount; ++index) {
@@ -4749,11 +4928,6 @@ public:
     return true;
   }
 
-  bool encounteredError() const { return !errorMessage.empty(); }
-  const std::string &error() const { return errorMessage; }
-  bool hasComputeShader() const { return foundComputeShader; }
-
-private:
   void recordError(const std::string &msg) {
     if (errorMessage.empty())
       errorMessage = msg;

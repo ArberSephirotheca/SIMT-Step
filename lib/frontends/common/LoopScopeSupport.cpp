@@ -284,6 +284,7 @@ void cloneContextState(const LoweringContext &parent, LoweringContext &child) {
   child.switchMetadataStack = parent.switchMetadataStack;
   child.sourceManager = parent.sourceManager;
   child.astContext = parent.astContext;
+  child.globalResources = parent.globalResources;
   child.diagSink = parent.diagSink;
   child.ownedDiagSink.reset();
 }

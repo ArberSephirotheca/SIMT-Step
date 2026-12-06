@@ -18,6 +18,7 @@ class SourceManager;
 class Decl;
 class Stmt;
 class ValueDecl;
+class VarDecl;
 class SwitchCase;
 class ASTContext;
 } // namespace clang
@@ -143,6 +144,9 @@ struct LoweringContext {
   llvm::SmallVector<SwitchMetadata *, 4> switchMetadataStack;
   const clang::SourceManager *sourceManager = nullptr;
   const clang::ASTContext *astContext = nullptr;
+  // Global resources in the order of the functions' trailing resource
+  // parameters; a call to a helper passes them on.
+  llvm::ArrayRef<const clang::VarDecl *> globalResources;
 
   LoweringContext(mlir::OpBuilder &builder, mlir::Location loc,
                   mlir::Type retType, std::string &error,
