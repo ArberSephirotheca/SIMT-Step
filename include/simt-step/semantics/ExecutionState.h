@@ -95,6 +95,9 @@ struct DynamicBlock {
     llvm::DenseMap<const mlir::Operation *, std::uint64_t> controlExecutedMask;
     // Lanes that have already completed a specific collective op in this block.
     llvm::DenseMap<const mlir::Operation *, std::uint64_t> collectiveExecutedMask;
+    // Lanes that have already passed a synchronous memory or wave op in this
+    // block, by the op's sync token.
+    llvm::DenseMap<std::uint32_t, std::uint64_t> syncExecutedMask;
 };
 
 template <typename ValueT, typename StepT>
@@ -183,14 +186,15 @@ struct WaveContext {
     llvm::DenseMap<DynamicBlockKey, DynamicBlock<ValueT, StepT>> blocks;
     llvm::SmallVector<MergeStackEntry<ValueT, StepT>, 8> mergeStack;
     llvm::DenseMap<CollectiveKey, CollectiveSyncPoint<ValueT, StepT>> collectives;
-    llvm::DenseMap<std::uint32_t, SynchronizationSyncPoint<ValueT, StepT>> syncPoints;
+    // Keyed by sync token and dynamic block, like collectives.
+    llvm::DenseMap<CollectiveKey, SynchronizationSyncPoint<ValueT, StepT>> syncPoints;
     llvm::DenseMap<LaneId, LaneContext<ValueT, StepT>> lanes;
     std::uint32_t nextCallSeq = 1;
     std::uint32_t nextDynamicSeq = 1;
     LoopFrameId nextLoopFrameId = 1;
     std::uint32_t nextControlToken = 1;
     llvm::DenseMap<CollectiveKey, const mlir::Operation *> controlTokenToOp;
-    llvm::DenseMap<std::uint32_t, const mlir::Operation *> syncTokenToOp;
+    llvm::DenseMap<CollectiveKey, const mlir::Operation *> syncTokenToOp;
     llvm::DenseMap<CollectiveKey, const mlir::Operation *> collectiveTokenToOp;
     const ExecutionPolicy *policy = nullptr;
 };

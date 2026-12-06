@@ -892,6 +892,18 @@ private:
         return makeCollectiveKey(effect, block);
     }
 
+    // A sync point is one instance of a synchronous op in one dynamic block,
+    // so two blocks that run the same op (a helper called from two places)
+    // do not share it.
+    static CollectiveKey makeSyncKey(std::uint32_t token,
+                                     const DynamicBlockKey &block) {
+        return makeControlCollectiveKey(token, block);
+    }
+
+    static std::uint32_t syncToken(const SynchronizationEffect &effect) {
+        return effect.token.value_or(effect.operation);
+    }
+
     CollectiveKey ensureCollectiveEpochForLane(
         WaveContext<ValueType, StepType> &waveCtx,
         const DynamicBlockKey &blockKey,
@@ -1847,6 +1859,14 @@ private:
                 token = tokenIt->second;
             }
         }
+        if ((expected & laneBit) == 0 &&
+            (blockCtx->controlExecutedMask.lookup(op) & laneBit) == 0) {
+            // The lane entered the block after this epoch opened and has not
+            // run the op. It joins the epoch: skipping the op would leave the
+            // values it defines unset for this lane.
+            expected |= laneBit;
+            blockCtx->controlEpochExpectedMask[op] = expected;
+        }
         if ((expected & laneBit) == 0) {
             auto nextIt = std::next(it);
             if (nextIt == block->end())
@@ -1860,7 +1880,7 @@ private:
                 });
         }
 
-        waveCtx.syncTokenToOp[token] = op;
+        waveCtx.syncTokenToOp[makeSyncKey(token, key)] = op;
 
         SynchronizationEffect effect;
         effect.operation = 0;
@@ -4731,7 +4751,8 @@ private:
                     "synchronization effect missing dynamic block context",
                     llvm::inconvertibleErrorCode());
             }
-            std::uint32_t key = sync->token.value_or(sync->operation);
+            std::uint32_t token = syncToken(*sync);
+            CollectiveKey key = makeSyncKey(token, block);
             auto &syncPoint = waveCtx.syncPoints[key];
             syncPoint.effect = *sync;
             syncPoint.block = block;
@@ -4743,6 +4764,9 @@ private:
                     blockCtx->expectedMask ? blockCtx->expectedMask : blockCtx->activeMask;
                 syncPoint.expectedMask =
                     sync->activeMask ? sync->activeMask : fallbackMask;
+                // A lane that already passed this op in this block does not
+                // come back to it.
+                syncPoint.expectedMask &= ~blockCtx->syncExecutedMask.lookup(token);
             }
             syncPoint.arrivals.insert(lane);
             syncPoint.continuations[lane] =
@@ -4750,42 +4774,14 @@ private:
                     [resume = std::move(suspend.resume)]() mutable -> StepType {
                         return resume();
                     });
+            // A lane that was not expected entered the block late; it joins,
+            // so the count below compares sets, not only sizes.
+            syncPoint.expectedMask |= arrivedMask(syncPoint.arrivals);
 
             auto expectedCount =
                 static_cast<unsigned>(std::popcount(syncPoint.expectedMask));
             if (syncPoint.arrivals.size() == expectedCount) {
-                const mlir::Operation *controlOp = nullptr;
-                auto tokenIt = waveCtx.syncTokenToOp.find(key);
-                if (tokenIt != waveCtx.syncTokenToOp.end()) {
-                    controlOp = tokenIt->second;
-                    waveCtx.syncTokenToOp.erase(tokenIt);
-                    if (blockCtx) {
-                        blockCtx->controlExecutedMask[controlOp] |=
-                            syncPoint.expectedMask;
-                        blockCtx->controlReadyMask[controlOp] |=
-                            syncPoint.expectedMask;
-                        closeControlEpoch(waveCtx, block, *blockCtx, controlOp,
-                                          /*erasePendingCollective=*/false);
-                    }
-                }
-                std::uint64_t mask = syncPoint.expectedMask;
-                while (mask) {
-                    unsigned l = std::countr_zero(mask);
-                    mask &= mask - 1;
-                    auto contIt = syncPoint.continuations.find(l);
-                    if (contIt != syncPoint.continuations.end()) {
-                        blockCtx->activeMask |= (1ull << l);
-                        if (traceSink_ && controlOp) {
-                            traceSink_->onResume(
-                                wave, l, syncPoint.expectedMask,
-                                syncPoint.expectedMask, block.sequenceId,
-                                block.block,
-                                blockKindLabel(blockCtx->kind),
-                                blockCtx->loopIteration);
-                        }
-                        pushReady(wave, block, l, std::move(contIt->second));
-                    }
-                }
+                releaseSyncPoint(wave, waveCtx, key, syncPoint);
                 waveCtx.syncPoints.erase(key);
             }
             return llvm::Error::success();
@@ -4794,6 +4790,46 @@ private:
         return llvm::make_error<llvm::StringError>(
             "encountered suspend with unsupported effect",
             llvm::inconvertibleErrorCode());
+    }
+
+    // Resume the lanes parked on a sync point whose expected lanes have all
+    // arrived, and record that they passed its op. The caller erases it.
+    void releaseSyncPoint(WaveId wave, WaveContext<ValueType, StepType> &waveCtx,
+                          CollectiveKey key,
+                          SynchronizationSyncPoint<ValueType, StepType> &syncPoint) {
+        const DynamicBlockKey block = syncPoint.block;
+        auto *blockCtx = getBlock(waveCtx, block);
+        if (!blockCtx)
+            return;
+        const mlir::Operation *controlOp = nullptr;
+        auto tokenIt = waveCtx.syncTokenToOp.find(key);
+        if (tokenIt != waveCtx.syncTokenToOp.end()) {
+            controlOp = tokenIt->second;
+            waveCtx.syncTokenToOp.erase(tokenIt);
+            blockCtx->controlExecutedMask[controlOp] |= syncPoint.expectedMask;
+            blockCtx->controlReadyMask[controlOp] |= syncPoint.expectedMask;
+            closeControlEpoch(waveCtx, block, *blockCtx, controlOp,
+                              /*erasePendingCollective=*/false);
+        } else {
+            blockCtx->syncExecutedMask[syncToken(syncPoint.effect)] |=
+                syncPoint.expectedMask;
+        }
+        std::uint64_t mask = syncPoint.expectedMask;
+        while (mask) {
+            unsigned l = std::countr_zero(mask);
+            mask &= mask - 1;
+            auto contIt = syncPoint.continuations.find(l);
+            if (contIt == syncPoint.continuations.end())
+                continue;
+            blockCtx->activeMask |= (1ull << l);
+            if (traceSink_ && controlOp) {
+                traceSink_->onResume(
+                    wave, l, syncPoint.expectedMask, syncPoint.expectedMask,
+                    block.sequenceId, block.block, blockKindLabel(blockCtx->kind),
+                    blockCtx->loopIteration);
+            }
+            pushReady(wave, block, l, std::move(contIt->second));
+        }
     }
 
     void ensureWaveBlock(WaveId wave, const DynamicBlockKey &block, LaneId lane) {
@@ -5060,20 +5096,7 @@ private:
                              static_cast<unsigned>(
                                  std::popcount(it->second.expectedMask));
             if (ready) {
-                auto *blockCtx = getBlock(waveCtx, it->second.block);
-                if (blockCtx) {
-                    std::uint64_t mask = it->second.expectedMask;
-                    while (mask) {
-                        unsigned l = std::countr_zero(mask);
-                        mask &= mask - 1;
-                        auto contIt = it->second.continuations.find(l);
-                        if (contIt != it->second.continuations.end()) {
-                            blockCtx->activeMask |= (1ull << l);
-                            pushReady(waveId, it->second.block, l,
-                                      contIt->second);
-                        }
-                    }
-                }
+                releaseSyncPoint(waveId, waveCtx, it->first, it->second);
                 auto cur = it;
                 ++it;
                 waveCtx.syncPoints.erase(cur);
@@ -5313,20 +5336,7 @@ private:
                     static_cast<unsigned>(
                         std::popcount(it->second.expectedMask));
             if (ready) {
-                auto *blockCtx = getBlock(waveCtx, it->second.block);
-                if (blockCtx) {
-                    std::uint64_t mask = it->second.expectedMask;
-                    while (mask) {
-                        unsigned l = std::countr_zero(mask);
-                        mask &= mask - 1;
-                        auto contIt = it->second.continuations.find(l);
-                        if (contIt != it->second.continuations.end()) {
-                            blockCtx->activeMask |= (1ull << l);
-                            pushReady(waveId, it->second.block, l,
-                                      contIt->second);
-                        }
-                    }
-                }
+                releaseSyncPoint(waveId, waveCtx, it->first, it->second);
                 auto cur = it;
                 ++it;
                 waveCtx.syncPoints.erase(cur);
@@ -5575,20 +5585,7 @@ private:
                     static_cast<unsigned>(
                         std::popcount(it->second.expectedMask));
             if (ready) {
-                auto *blockCtx = getBlock(waveCtx, it->second.block);
-                if (blockCtx) {
-                    std::uint64_t mask = it->second.expectedMask;
-                    while (mask) {
-                        unsigned l = std::countr_zero(mask);
-                        mask &= mask - 1;
-                        auto contIt = it->second.continuations.find(l);
-                        if (contIt != it->second.continuations.end()) {
-                            blockCtx->activeMask |= (1ull << l);
-                            pushReady(waveId, it->second.block, l,
-                                      contIt->second);
-                        }
-                    }
-                }
+                releaseSyncPoint(waveId, waveCtx, it->first, it->second);
                 auto cur = it;
                 ++it;
                 waveCtx.syncPoints.erase(cur);
