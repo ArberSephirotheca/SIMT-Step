@@ -909,6 +909,14 @@ private:
         const DynamicBlockKey &blockKey,
         CollectiveEffect &effect,
         LaneId lane) {
+        // The instances of one op in one dynamic block are epochs. A lane
+        // joins the newest one; if that one has completed and still holds
+        // results for other lanes, the lane opens the next epoch, and every
+        // later lane joins that one too.
+        CollectiveKey firstKey = makeCollectiveKey(effect, blockKey);
+        if (auto epochIt = waveCtx.collectiveEpochToken.find(firstKey);
+            epochIt != waveCtx.collectiveEpochToken.end())
+            effect.token = epochIt->second;
         CollectiveKey key = makeCollectiveKey(effect, blockKey);
         auto syncIt = waveCtx.collectives.find(key);
         if (syncIt == waveCtx.collectives.end())
@@ -923,10 +931,8 @@ private:
         if (!hasCompletedResults || laneKnownToEpoch)
             return key;
 
-        // A previous epoch for this op/key has already produced results and
-        // this lane is a fresh arrival. Fork into a new token so we do not mix
-        // late arrivals with the completed epoch's result set.
         effect.token = waveCtx.nextControlToken++;
+        waveCtx.collectiveEpochToken[firstKey] = *effect.token;
         return makeCollectiveKey(effect, blockKey);
     }
 

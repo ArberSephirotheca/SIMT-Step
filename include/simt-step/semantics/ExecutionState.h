@@ -196,6 +196,9 @@ struct WaveContext {
     llvm::DenseMap<CollectiveKey, const mlir::Operation *> controlTokenToOp;
     llvm::DenseMap<CollectiveKey, const mlir::Operation *> syncTokenToOp;
     llvm::DenseMap<CollectiveKey, const mlir::Operation *> collectiveTokenToOp;
+    // For each op in each dynamic block (keyed by its first instance), the
+    // token of its newest instance; late lanes join that one.
+    llvm::DenseMap<CollectiveKey, std::uint32_t> collectiveEpochToken;
     const ExecutionPolicy *policy = nullptr;
 };
 
