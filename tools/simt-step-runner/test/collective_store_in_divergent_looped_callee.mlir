@@ -1,8 +1,8 @@
 // Under --collective-mem, lane t calls a helper that stores tid to slot 0 in
 // 4 - t loop iterations, then all lanes load slot 0 after the loop. A lane that
-// leaves the loop must stop being expected by later helper stores, or the load
-// after the loop waits for a lane that is still expected in the helper. Only
-// lane 0 runs the last iteration, so slot 0 ends as 0.
+// leaves the loop must stop being expected by later helper stores, or a
+// helper store waits for the lane that left, while that lane waits at the load
+// after the loop. Only lane 0 runs the last iteration, so slot 0 ends as 0.
 //
 // ARGS: --lanes=4 --subgroup-width=4 --collective-mem
 // POLICIES: independent collective-cf sync-cf

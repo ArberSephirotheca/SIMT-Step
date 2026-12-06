@@ -4268,7 +4268,8 @@ private:
         // handling can treat callee blocks as part of the caller's regions.
         // Only callerKey links the root back, and only the pruning walks
         // follow it, so a lane that leaves the caller's region (a loop exit,
-        // the other branch) also stops being expected in the callee.
+        // continue, a switch break, an early return from an outer callee)
+        // also stops being expected in the callee.
         calleeBlockCtx.parentKey.reset();
         calleeBlockCtx.callerKey = key;
         calleeBlockCtx.loopOp = nullptr;

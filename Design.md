@@ -41,10 +41,11 @@ sequence id (`ExecutionState.h:37-44`). It carries three lane masks:
 Sequence ids: an `if` gives then = parent + 1 and else = parent + 2; switch
 case i is parent + 1 + i; each dynamic loop instance gets a 2^20 slab with base
 b, where iteration 0 uses prepare = b and body = b + 1, and iteration i >= 1
-uses prepare = b + 2i + 1 and body = b + 2i + 2; a callee body gets one root
-per (caller block, call op). Sequence ids are unique only together with the
-block, so `if` and switch blocks inside a body can share a number with a later
-iteration's prepare or body block.
+uses prepare = b + 2i + 1 and body = b + 2i + 2; a callee body gets one live
+root per (caller block, call op), and a new root after that one drains.
+Sequence ids are unique only together with the block, so `if` and switch blocks
+inside a body can share a number with a later iteration's prepare or body
+block.
 
 **Invariant:** a lane stays in a block's `expectedMask` until it can no longer
 reach the block, because it took another branch, left the loop or switch,
@@ -55,9 +56,10 @@ starts with the caller block's `expectedMask`, less the lanes that already
 returned from the same call op (`callReturned`), and it records the caller
 block in `callerKey`. Only the walks that take a lane out of blocks it can no
 longer reach (`shrinkExpectedForSubtree` and `isUnderLoopFrame`) follow
-`callerKey`. So a lane that leaves a branch, a switch case, or a loop also
-leaves every callee root opened from there. Other walks (`findDynamicRoot`,
-`isDynamicDescendant`) stop at the root.
+`callerKey`. So a lane that leaves a loop or a switch (loop exit, `continue`,
+`break`) or returns early from a callee also leaves every callee root opened
+from inside it. Other walks (`findDynamicRoot`, `isDynamicDescendant`) stop at
+the root.
 
 ## Scheduling
 
@@ -211,5 +213,6 @@ defects 3 and 4 apply to them as they do to wave ops.
    deadlocks on 1 of 40 random schedules. A collective in a new instance of
    the loop expects a lane that has already left it, while that lane waits at
    the later collective. Suspected cause: a loop frame that was already popped
-   is created again for a late lane. Reproduce it with
+   is created again for a late lane. The same happens when the loop is in a
+   helper called from both branches of an `if`. Reproduce it with
    `simt-step-runner --random-schedule`. Found on 2026-12-05.

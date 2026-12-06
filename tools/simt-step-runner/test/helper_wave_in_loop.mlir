@@ -1,9 +1,10 @@
 // Lane t calls a helper with a wave op in 4 - t loop iterations, then all lanes
 // meet at a wave op after the loop. A lane that leaves the loop must stop
-// being expected in helper instances that faster lanes opened, or the wave op
-// after the loop waits for a lane that is still expected in the helper. The
-// helper's last count per lane is the number of lanes still in that iteration;
-// only lane 0 runs the last iteration, so it writes buf[0] last.
+// being expected in helper instances that faster lanes opened, or the
+// helper's wave op waits for the lane that left, while that lane waits at the
+// wave op after the loop. The helper's last count per lane is the number of
+// lanes still in that iteration; only lane 0 runs the last iteration, so it
+// writes buf[0] last.
 //
 // ARGS: --lanes=4 --subgroup-width=4
 // POLICIES: independent collective-cf sync-cf

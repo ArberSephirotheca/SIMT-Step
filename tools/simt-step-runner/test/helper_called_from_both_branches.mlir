@@ -1,8 +1,9 @@
 // Lanes 0-1 call a helper from the then branch and lanes 2-3 from the else
 // branch; the helper runs a wave op (its count depends on the schedule under
-// the independent policy, so it is not stored) and writes 1. All lanes then
-// meet at a wave op after the if. A helper root opened after an earlier one
-// drained must not expect lanes that already returned, or the run deadlocks.
+// the independent and sync-cf policies, so it is not stored) and writes 1.
+// All lanes then meet at a wave op after the if. A helper root opened after
+// an earlier one drained must not expect lanes that already returned, or the
+// run deadlocks.
 //
 // ARGS: --lanes=4 --subgroup-width=4
 // POLICIES: independent collective-cf sync-cf
