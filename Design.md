@@ -50,6 +50,15 @@ iteration's prepare or body block.
 reach the block, because it took another branch, left the loop or switch,
 returned, or completed.
 
+A callee root has no parent block, because a call is not a nested region. It
+starts with the caller block's `expectedMask`, less the lanes that already
+returned from the same call op (`callReturned`), and it records the caller
+block in `callerKey`. Only the walks that take a lane out of blocks it can no
+longer reach (`shrinkExpectedForSubtree` and `isUnderLoopFrame`) follow
+`callerKey`. So a lane that leaves a branch, a switch case, or a loop also
+leaves every callee root opened from there. Other walks (`findDynamicRoot`,
+`isDynamicDescendant`) stop at the root.
+
 ## Scheduling
 
 - One step runs one lane until it suspends on an effect (a collective or a
@@ -204,17 +213,3 @@ defects 3 and 4 apply to them as they do to wave ops.
    the later collective. Suspected cause: a loop frame that was already popped
    is created again for a late lane. Reproduce it with
    `simt-step-runner --random-schedule`. Found on 2026-12-05.
-5. A collective in a helper (a wave op, or under `--collective-mem` a load or
-   store) can wait for a lane that will never reach that helper instance.
-   `handleCallOp` gives the helper's root block a copy of the caller block's
-   expected mask and clears its parent link. A loop exit shrinks only the
-   blocks under the loop frame (`isUnderLoopFrame` walks the parent links), so
-   a lane that leaves the loop stays expected in the helper. And when a
-   helper root drains, the next lane that calls opens a new root with a copy
-   that still holds lanes that already returned. The deadlock needs a lane
-   that leaves early and then waits at a later collective. A helper with a
-   wave op, called from a loop whose lanes run 4, 3, 2, and 1 iterations and
-   followed by a wave op after the loop, deadlocks on 29 of 41 random
-   schedules, also under `--collective-cf`. The same helper called from both
-   branches of an `if` deadlocks on 21 of 41 under the independent policy.
-   Found on 2026-12-05.
