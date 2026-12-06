@@ -1,8 +1,9 @@
 // Under --sync-mem, the lanes reconverge after an if, store tid + 1 to their
-// own slot, and then load the next lane's slot. The store must wait for every
-// lane that can still reach it, and must release only when those lanes have
-// all arrived; it waited for the lanes running at the first arrival and
-// released on the arrival count, so most schedules deadlocked.
+// own slot, and then load the next lane's slot. The store waits for the lanes
+// that run in the block, less those that already passed it; a lane that comes
+// back from the if later joins, and the store releases only when every lane it
+// waits for has arrived. It released on the arrival count and could wait for
+// lanes that had passed it, so most schedules deadlocked.
 //
 // ARGS: --lanes=4 --subgroup-width=4 --sync-mem
 // POLICIES: independent collective-cf sync-cf

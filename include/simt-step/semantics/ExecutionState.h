@@ -95,8 +95,8 @@ struct DynamicBlock {
     llvm::DenseMap<const mlir::Operation *, std::uint64_t> controlExecutedMask;
     // Lanes that have already completed a specific collective op in this block.
     llvm::DenseMap<const mlir::Operation *, std::uint64_t> collectiveExecutedMask;
-    // Lanes that have already passed a synchronous memory or wave op in this
-    // block, by the op's sync token.
+    // Lanes that have already passed a synchronous op other than a control op
+    // (a --sync-mem load or store) in this block, by the op's sync token.
     llvm::DenseMap<std::uint32_t, std::uint64_t> syncExecutedMask;
 };
 

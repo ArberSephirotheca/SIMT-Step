@@ -1,7 +1,8 @@
 // Under --sync-mem, each branch of an if stores to the lane's slot, loads it
 // back, and stores the value 10 slots higher. Under the independent policy a
-// lane can enter a branch after another lane passed the store there and now
-// waits at the load. The late lane's store must not wait for that lane again.
+// lane can enter a branch after another lane passed the store there but before
+// that lane reached the load. The late lane's store must not wait for the lane
+// that passed it, which then waits for the late lane at the load.
 //
 // ARGS: --lanes=4 --subgroup-width=4 --sync-mem
 // POLICIES: independent collective-cf sync-cf

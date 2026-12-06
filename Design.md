@@ -70,8 +70,8 @@ the root.
   control op. Like a collective, it is keyed by the op and the dynamic block,
   so two blocks that run the same op (a helper called from both branches of
   an `if`) do not share it. At the first arrival it takes the block's
-  `expectedMask` (for a `--sync-mem` store, the lanes running in the block),
-  less the lanes that already passed the op in this block
+  `expectedMask` (for a `--sync-mem` store, only those of its lanes that run
+  in the block now), less the lanes that already passed the op in this block
   (`syncExecutedMask`, `controlExecutedMask`). A lane that enters the block
   late joins it. It releases when every one of these lanes has arrived, or
   when the missing lanes leave the block.
@@ -193,7 +193,8 @@ compares trials 1 to K-1 with it (`tools/simt-step-fuzz/main.cpp:549-572`).
 
 Found on 2026-12-04 unless noted; each was reproduced. Remove an entry when its fix lands.
 Under `--collective-mem`, buffer loads and stores are collectives too, so
-defects 1 and 2 apply to them as they do to wave ops.
+defects 1 and 2 apply to them as they do to wave ops. Defect 2 also applies to
+`--sync-mem` loads and stores.
 
 1. A late arrival at a collective opens a new instance while the old one
    still holds results (`ensureCollectiveEpochForLane`,
@@ -214,6 +215,6 @@ defects 1 and 2 apply to them as they do to wave ops.
    lane that enters the block late then opens a new instance that waits for
    them. In `if (tid < 3) { if (tid == 2) return; w1 = wave_count_bits;
    w2 = wave_count_bits }`, lane 2's return releases w1 for lane 0, and a late
-   lane 1 waits at w1 for lane 0 while lane 0 waits at w2 for lane 1: 4 of 100
-   random schedules deadlock under the independent policy, 3 of 100 under
-   `--sync-cf`. Found on 2026-12-05.
+   lane 1 waits at w1 for lane 0 while lane 0 waits at w2 for lane 1: with
+   `--lanes=4 --subgroup-width=4`, 4 of 100 random schedules deadlock under
+   the independent policy, 3 of 100 under `--sync-cf`. Found on 2026-12-05.
