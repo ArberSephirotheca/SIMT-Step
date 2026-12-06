@@ -5050,6 +5050,11 @@ private:
                         blockKindLabel(blockCtx->kind),
                         blockCtx->loopIteration);
                 }
+                // As on a normal release: these lanes have run the op in this
+                // block, so a later instance of it must not expect them.
+                if (blockCtx && waveOp && emitCollective)
+                    blockCtx->collectiveExecutedMask[waveOp] |=
+                        it->second.expectedMask;
                 if (blockCtx && scheduleNow) {
                     std::uint64_t mask = it->second.expectedMask;
                     while (mask) {
@@ -5285,6 +5290,11 @@ private:
                         it->second.block.block, blockKindLabel(blockCtx->kind),
                         blockCtx->loopIteration);
                 }
+                // As on a normal release: these lanes have run the op in this
+                // block, so a later instance of it must not expect them.
+                if (blockCtx && waveOp && emitCollective)
+                    blockCtx->collectiveExecutedMask[waveOp] |=
+                        it->second.expectedMask;
                 if (blockCtx && scheduleNow) {
                     std::uint64_t mask = it->second.expectedMask;
                     while (mask) {
@@ -5534,6 +5544,11 @@ private:
                         it->second.block.block, blockKindLabel(blockCtx->kind),
                         blockCtx->loopIteration);
                 }
+                // As on a normal release: these lanes have run the op in this
+                // block, so a later instance of it must not expect them.
+                if (blockCtx && waveOp && emitCollective)
+                    blockCtx->collectiveExecutedMask[waveOp] |=
+                        it->second.expectedMask;
                 if (blockCtx && scheduleNow) {
                     std::uint64_t mask = it->second.expectedMask;
                     while (mask) {
