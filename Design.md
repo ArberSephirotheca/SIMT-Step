@@ -104,7 +104,10 @@ the root.
 - `loop`: `condition` true enters the body; false exits, and the lane resumes
   after the loop at once. `yield` and `continue` go to the next iteration's
   prepare block. Lanes in the same iteration share one dynamic block, so a
-  collective in a loop body counts only the lanes in that iteration.
+  collective in a loop body counts only the lanes in that iteration. A lane
+  that reaches the loop after every earlier lane has left it opens a new
+  instance of the loop, which does not expect those lanes
+  (`loopExitedMask`).
 - `switch`: the first matching `case_values` entry picks the case; otherwise
   `default_index`. `yield {fallthrough = true}` continues into the next case.
 - `break` targets the nearest enclosing loop or switch, skipping `if`;
@@ -188,18 +191,5 @@ compares trials 1 to K-1 with it (`main` in `tools/simt-step-fuzz/main.cpp`).
 
 ## Known defects
 
-Found on 2026-12-04 unless noted; each was reproduced. Remove an entry when its fix lands.
-Under `--collective-mem` and `--sync-mem`, buffer loads and stores are
-collectives or sync points, so defect 1 applies to them as it does to wave ops.
-
-1. Under the independent policy, a loop inside an `if` or a switch case can
-   deadlock on some schedules, with no `continue` or `break`. Example:
-   `if (tid != 0) { loop { wave_count_bits } }` followed by a collective
-   deadlocks on 1 of 40 random schedules. A collective in a new instance of
-   the loop expects a lane that has already left it, while that lane waits at
-   the later collective. Suspected cause: a loop frame that was already popped
-   is created again for a late lane. The same happens when the loop is in a
-   helper called from both branches of an `if`. Reproduce it with
-   `simt-step-runner --random-schedule`, or with
-   `simt-step-fuzz --seed=4 --run --trials=4 --lanes=8 --subgroup-width=4`,
-   whose program has loops inside switch cases. Found on 2026-12-05.
+None are known. Add an entry with a reproducer when a defect is found, and
+remove it when its fix lands.
