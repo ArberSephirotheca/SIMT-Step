@@ -454,6 +454,9 @@ public:
                             if (!callerBlockCtx)
                                 llvm::report_fatal_error(
                                     "call return missing caller block after shrink");
+                            if (frame.callOp)
+                                callerBlockCtx->callReturned[frame.callOp] |=
+                                    (1ull << lane);
                             // When the callee dynamic root drains, release the call-site
                             // child binding so a later call epoch gets a fresh key.
                             if (frame.callOp && calleeRoot) {
@@ -4262,15 +4265,25 @@ private:
         calleeBlockCtx.kind = DynamicBlockKind::Plain;
         // A function call is not a nested region in the caller's CFG. Avoid
         // inheriting caller control-flow metadata; otherwise, loop/switch/if
-        // pruning can incorrectly treat callee blocks as belonging to the
-        // caller's dynamic subtree.
+        // handling can treat callee blocks as part of the caller's regions.
+        // Only callerKey links the root back, and only the pruning walks
+        // follow it, so a lane that leaves the caller's region (a loop exit,
+        // continue, a switch break, an early return from an outer callee)
+        // also stops being expected in the callee.
         calleeBlockCtx.parentKey.reset();
+        calleeBlockCtx.callerKey = key;
         calleeBlockCtx.loopOp = nullptr;
         calleeBlockCtx.ownerLoopFrameId.reset();
         calleeBlockCtx.switchOp = nullptr;
         calleeBlockCtx.ifOp = nullptr;
         std::uint64_t expected =
             context.expectedMask ? context.expectedMask : context.activeMask;
+        // A root opened after an earlier one drained must not expect the
+        // lanes that already returned from this call site.
+        if (auto returnedIt =
+                callerAfterInsert->callReturned.find(callOp.getOperation());
+            returnedIt != callerAfterInsert->callReturned.end())
+            expected &= ~returnedIt->second;
         if (calleeBlockCtx.expectedMask == 0)
             calleeBlockCtx.expectedMask = expected ? expected : (1ull << lane);
         calleeBlockCtx.expectedMask |= (1ull << lane);
@@ -4812,6 +4825,33 @@ private:
                 wave, block, lane, epoch, std::move(step)});
     }
 
+    // The block above \p ctx for pruning: its parent, or for a callee root the
+    // caller block of its call site.
+    static std::optional<DynamicBlockKey>
+    pruneParent(const DynamicBlock<ValueType, StepType> &ctx) {
+        return ctx.parentKey ? ctx.parentKey : ctx.callerKey;
+    }
+
+    // Like isDynamicDescendant, but also walks from a callee root to its
+    // caller block. Only the pruning walks use it: a lane that leaves a region
+    // also leaves the callees called from inside it.
+    static bool isPruneDescendant(WaveContext<ValueType, StepType> &waveCtx,
+                                  const DynamicBlockKey &desc,
+                                  const DynamicBlockKey &ancestor) {
+        DynamicBlockKey cur = desc;
+        while (true) {
+            if (cur == ancestor)
+                return true;
+            auto it = waveCtx.blocks.find(cur);
+            if (it == waveCtx.blocks.end())
+                return false;
+            auto next = pruneParent(it->second);
+            if (!next)
+                return false;
+            cur = *next;
+        }
+    }
+
     static bool isDynamicDescendant(WaveContext<ValueType, StepType> &waveCtx,
                                     const DynamicBlockKey &desc,
                                     const DynamicBlockKey &ancestor) {
@@ -5071,13 +5111,14 @@ private:
                     *ctx.ownerLoopFrameId == *preserveLoopFrame &&
                     ctx.sequenceId >= *preserveSeqFloor)
                     return true;
-                if (cur == root || !ctx.parentKey)
+                auto next = pruneParent(ctx);
+                if (cur == root || !next)
                     return false;
-                cur = *ctx.parentKey;
+                cur = *next;
             }
         };
         auto inSubtree = [&](const DynamicBlockKey &key) {
-            return isDynamicDescendant(waveCtx, key, root) &&
+            return isPruneDescendant(waveCtx, key, root) &&
                    !isPreservedFuturePath(key);
         };
 
@@ -5305,9 +5346,11 @@ private:
             if (it->second.ownerLoopFrameId &&
                 *it->second.ownerLoopFrameId == frameId)
                 return true;
-            if (!it->second.parentKey)
+            // Pruning only: a callee root continues at its caller block.
+            auto next = pruneParent(it->second);
+            if (!next)
                 return false;
-            key = *it->second.parentKey;
+            key = *next;
         }
     }
 

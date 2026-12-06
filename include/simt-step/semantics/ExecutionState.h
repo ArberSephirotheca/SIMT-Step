@@ -63,6 +63,10 @@ struct DynamicBlock {
     std::uint64_t completedMask = 0;
 
     std::optional<DynamicBlockKey> parentKey;
+    // For a callee's root block: the caller block of its call site. A call is
+    // not a nested region, so this is not a parentKey; only the pruning walks
+    // follow it, so lanes that leave the caller's region also leave the callee.
+    std::optional<DynamicBlockKey> callerKey;
     const mlir::Operation *loopOp = nullptr;
     std::optional<LoopFrameId> ownerLoopFrameId;
     const mlir::Operation *switchOp = nullptr;
@@ -75,6 +79,9 @@ struct DynamicBlock {
     llvm::DenseMap<LaneId, StepT> pendingOps;
     llvm::DenseMap<LaneId, llvm::DenseMap<mlir::Value, ValueT>> valueEnvs;
     llvm::DenseMap<const mlir::Operation *, DynamicBlockKey> callChildren;
+    // Lanes that have returned from each call op in this block. A callee root
+    // opened after an earlier one drained must not expect them again.
+    llvm::DenseMap<const mlir::Operation *, std::uint64_t> callReturned;
     // Active loop frame per loop op for this parent dynamic block.
     llvm::DenseMap<const mlir::Operation *, LoopFrameId> activeLoopFrames;
     llvm::DenseMap<const mlir::Operation *, std::uint32_t> controlTokens;
