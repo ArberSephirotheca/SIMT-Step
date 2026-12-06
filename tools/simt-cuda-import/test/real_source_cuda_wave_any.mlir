@@ -5,7 +5,7 @@
     %2 = "arith.cmpi"(%0, %1) <{predicate = 0 : i64}> : (i32, i32) -> i1 loc(#loc2)
     %3 = "simt_step.wave_any"(%2) {site_id = 70 : i64} : (i1) -> i1 loc(#loc2)
     "simt_step.if"(%3) ({
-      "func.return"() : () -> () loc(#loc4)
+      "simt_step.return"() : () -> () loc(#loc4)
     }, {
       "simt_step.yield"() : () -> () loc(#loc3)
     }) : (i1) -> () loc(#loc3)
