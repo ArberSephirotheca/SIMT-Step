@@ -67,7 +67,6 @@ struct LoopMetadata {
 
 struct SwitchCaseMetadata {
   const clang::SwitchCase *label = nullptr;
-  bool hasBreak = false;
   bool hasFallthrough = false;
   std::optional<size_t> fallthroughIndex;
   bool fallsThroughToExit = false;

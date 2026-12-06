@@ -361,11 +361,17 @@ mlir::LogicalResult IfOp::verify() {
       failed(checkRegion(getElseRegion(), "else")))
     return mlir::failure();
 
+  // A break leaves the nearest loop or switch, as simt_step.break allows; a
+  // continue needs a loop.
   bool withinLoop = false;
+  bool withinLoopOrSwitch = false;
   for (mlir::Operation *parent = getOperation()->getParentOp(); parent;
        parent = parent->getParentOp()) {
+    if (llvm::isa<simt::dialect::SwitchOp>(parent))
+      withinLoopOrSwitch = true;
     if (llvm::isa<simt::dialect::LoopOp>(parent)) {
       withinLoop = true;
+      withinLoopOrSwitch = true;
       break;
     }
   }
@@ -380,11 +386,13 @@ mlir::LogicalResult IfOp::verify() {
 
     if (isYield || llvm::isa<simt::dialect::ReturnOp>(terminator))
       return mlir::success();
-    if ((isContinue || isBreak) && withinLoop)
+    if ((isContinue && withinLoop) || (isBreak && withinLoopOrSwitch))
       return mlir::success();
     return emitOpError()
-           << "region must terminate with simt_step.yield, simt_step.return or, when nested in a "
-              "simt_step.loop, with simt_step.continue/simt_step.break";
+           << "region must terminate with simt_step.yield, simt_step.return, "
+              "simt_step.continue when nested in a simt_step.loop, or "
+              "simt_step.break when nested in a simt_step.loop or "
+              "simt_step.switch";
   };
 
   if (failed(checkTerminator(getThenRegion().front())))
