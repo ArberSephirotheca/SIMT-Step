@@ -27,6 +27,10 @@ built-in handling.
     the short-circuit `&&`/`||` forms recently added. All other expression kinds
     (calls, unary ops, array subscripts, member access, ternary `?:`, compound
     assignments, vector swizzles, etc.) are currently unsupported.
+  - Calls to helper functions defined in the shader lower to `func.call`.
+    Parameters are by value (`out` and `inout` are rejected), recursion and
+    overloaded helpers are rejected, and a helper may return a value only from
+    the top level of its body.
   - Interpreter has dedicated conversion paths for these constructs, including
     `convertCallExpressionToExpression`, `convertUnaryExpression`,
     `convertOperatorCall` (covering `[]`), and `convertConditionalOperator`.
