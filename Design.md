@@ -204,7 +204,10 @@ defects 3 and 4 apply to them as they do to wave ops.
    the later collective. Suspected cause: a loop frame that was already popped
    is created again for a late lane. Reproduce it with
    `simt-step-runner --random-schedule`. Found on 2026-12-05.
-5. Under `--collective-mem`, a store in a callee that is called from a loop
-   body is lost: a load of that index after the loop stops the run with
-   "buffer.load: missing value at index". One lane and one iteration are
-   enough. Found on 2026-12-05.
+5. Under `--collective-mem`, a store in a helper called from a loop body
+   deadlocks on most random schedules when lanes run different numbers
+   of iterations (29 of 41 seeds when trip counts are 4, 3, 2, and 1). A lane
+   that has left the loop is still expected by the collective in the helper.
+   Suspected cause: a helper's root block takes the caller block's expected
+   mask but has no parent link, so the loop's cleanup does not reach it when a
+   lane exits. With equal trip counts it works. Found on 2026-12-05.
