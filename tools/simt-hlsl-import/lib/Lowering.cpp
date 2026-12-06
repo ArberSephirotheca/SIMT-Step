@@ -4268,6 +4268,17 @@ static bool lowerSwitchStmt(const clang::SwitchStmt *switchStmt,
   mlir::Value selector = unwrapValue(selectorValue);
   if (isEmitContext(ctx) && !selector)
     return false;
+  // Analysis can track a computed selector only symbolically. The switch op it
+  // builds still needs an operand, and analysis only needs its type.
+  if (!selector) {
+    mlir::Type selectorType = getValueType(selectorValue);
+    if (!selectorType)
+      return signalError(ctx, switchStmt, "switch selector has no type"), false;
+    selector = ctx.builder
+                   .create<mlir::UnrealizedConversionCastOp>(
+                       loc, selectorType, mlir::ValueRange{})
+                   .getResult(0);
+  }
 
   SwitchMetadata switchMeta;
   switchMeta.cases.reserve(cases.size());

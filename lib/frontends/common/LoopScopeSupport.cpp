@@ -1,6 +1,7 @@
 #include "simt-step/Frontends/Common/LoopScopeSupport.h"
 
 #include "mlir/Dialect/Arith/IR/Arith.h"
+#include "mlir/IR/BuiltinOps.h"
 #include "llvm/ADT/STLExtras.h"
 
 #include <cassert>
@@ -664,9 +665,16 @@ bool AnalysisLoopScope::close() {
     parent.mutatedVars.insert(bodyCtx->mutatedVars.begin(),
                                bodyCtx->mutatedVars.end());
     for (const clang::ValueDecl *vd : carriedVars) {
+      // The body's values live in this scope's regions, which are destroyed
+      // with it. The parent gets a value of the same type that outlives them;
+      // analysis only needs its type.
       if (auto it = bodyCtx->valueMap.find(vd);
           it != bodyCtx->valueMap.end())
-        parent.valueMap[vd] = it->second;
+        parent.valueMap[vd] =
+            parent.builder
+                .create<mlir::UnrealizedConversionCastOp>(
+                    loc, it->second.getType(), mlir::ValueRange{})
+                .getResult(0);
       if (auto symIt = bodyCtx->symValueMap.find(vd);
           symIt != bodyCtx->symValueMap.end())
         parent.symValueMap[vd] = symIt->second;
