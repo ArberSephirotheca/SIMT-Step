@@ -2156,6 +2156,12 @@ private:
             bodyKey = entry->loopFrame->bodyKey;
         }
         auto &loopFrame = *entry->loopFrame;
+        // A lane that already left this loop op in this block does not come
+        // back. When the loop's frame was popped before a late lane arrived,
+        // the late lane's new instance must not wait for such lanes.
+        std::uint64_t loopExpected =
+            parentExpected &
+            ~parentBlockCtx.loopExitedMask.lookup(loopOp.getOperation());
 
         // NOTE: `waveCtx.blocks` is a DenseMap; inserting can rehash and invalidate
         // references. Insert both keys before taking references.
@@ -2167,7 +2173,7 @@ private:
         prepareCtx.sequenceId = prepKey.sequenceId;
         prepareCtx.parentKey = key;
         if (prepareCtx.expectedMask == 0)
-            prepareCtx.expectedMask = parentExpected;
+            prepareCtx.expectedMask = loopExpected;
         prepareCtx.expectedMask |= laneBit;
         prepareCtx.activeMask |= laneBit;
         prepareCtx.completedMask &= ~laneBit;
@@ -2184,7 +2190,7 @@ private:
         bodyCtx.sequenceId = bodyKey.sequenceId;
         bodyCtx.parentKey = prepKey;
         if (bodyCtx.expectedMask == 0)
-            bodyCtx.expectedMask = parentExpected;
+            bodyCtx.expectedMask = loopExpected;
         bodyCtx.activeMask &= ~laneBit;
         bodyCtx.completedMask &= ~laneBit;
         bodyCtx.loopOp = loopOp.getOperation();
@@ -3741,6 +3747,7 @@ private:
         std::uint64_t laneBit = 1ull << lane;
         auto &parentBlock = parentIt->second;
         auto &loopFrame = *entry.loopFrame;
+        parentBlock.loopExitedMask[loopFrame.loopOp] |= laneBit;
 
         auto exitIt = loopFrame.exitContinuations.find(lane);
         if (exitIt == loopFrame.exitContinuations.end()) {

@@ -84,6 +84,8 @@ struct DynamicBlock {
     llvm::DenseMap<const mlir::Operation *, std::uint64_t> callReturned;
     // Active loop frame per loop op for this parent dynamic block.
     llvm::DenseMap<const mlir::Operation *, LoopFrameId> activeLoopFrames;
+    // Lanes that have left each loop op in this block.
+    llvm::DenseMap<const mlir::Operation *, std::uint64_t> loopExitedMask;
     llvm::DenseMap<const mlir::Operation *, std::uint32_t> controlTokens;
     // Active control-flow epoch participant mask for each control op in this
     // dynamic block instance.
