@@ -66,6 +66,15 @@ the root.
 - One step runs one lane until it suspends on an effect (a collective or a
   sync point), splits at a control op, or halts
   (`CPSInterpreter.h:301-321`, `4364-4480`).
+- A sync point is the barrier of one `--sync-mem` access or one `--sync-cf`
+  control op. Like a collective, it is keyed by the op and the dynamic block,
+  so two blocks that run the same op (a helper called from both branches of
+  an `if`) do not share it. At the first arrival it takes the block's
+  `expectedMask` (for a `--sync-mem` store, only those of its lanes that run
+  in the block now), less the lanes that already passed the op in this block
+  (`syncExecutedMask`, `controlExecutedMask`). A lane that enters the block
+  late joins it. It releases when every one of these lanes has arrived, or
+  when the missing lanes leave the block.
 - **Invariant:** each lane has at most one live continuation. `pushReady` bumps
   the lane's epoch, and the queue drops older entries for that lane
   (`CPSInterpreter.h:4320`, `4735`).
@@ -184,30 +193,14 @@ compares trials 1 to K-1 with it (`tools/simt-step-fuzz/main.cpp:549-572`).
 
 Found on 2026-12-04 unless noted; each was reproduced. Remove an entry when its fix lands.
 Under `--collective-mem`, buffer loads and stores are collectives too, so
-defects 3 and 4 apply to them as they do to wave ops.
+defects 1 and 2 apply to them as they do to wave ops. Defect 2 also applies to
+`--sync-mem` loads and stores.
 
 1. A late arrival at a collective opens a new instance while the old one
    still holds results (`ensureCollectiveEpochForLane`,
    `CPSInterpreter.h:900-902`). Two late lanes can then wait for each other.
    Reproduce: `simt-step-fuzz --seed=4 --run --trials=4 --lanes=8 --subgroup-width=4`.
-2. A `--sync-mem` sync point releases when the number of arrivals equals the
-   size of its expected mask, without checking which lanes arrived, and it is
-   keyed by op only (`CPSInterpreter.h:4647`). A `--sync-mem` store also takes
-   its expected mask from the lanes running at the first arrival, which can
-   include lanes that already passed it. Together these deadlock even a single
-   store after an `if` on most random schedules (24 to 26 of 41 for
-   `tools/simt-step-runner/test/collective_store_after_if.mlir` under
-   `--sync-mem`). Taking the lanes that can still reach the store, as a
-   `--collective-mem` store does, avoids most of these deadlocks, but two
-   instances of the op (for example a helper's store called from both branches
-   of an `if`) then share one sync point more often and deadlock more. So the
-   running-lane set stays until sync points are keyed per dynamic block.
-3. Under `--sync-cf`, a lane that reaches an `if` or `switch` after its control
-   epoch opened skips the whole op (`gateSynchronousOp`). The values the op
-   would define are missing, so later ops that use them are skipped with
-   "unsupported SSA value", and the result depends on the schedule. Found on
-   2026-12-05.
-4. Under the independent policy, a loop inside an `if` or a switch case can
+2. Under the independent policy, a loop inside an `if` or a switch case can
    deadlock on some schedules, with no `continue` or `break`. Example:
    `if (tid != 0) { loop { wave_count_bits } }` followed by a collective
    deadlocks on 1 of 40 random schedules. A collective in a new instance of
@@ -216,3 +209,12 @@ defects 3 and 4 apply to them as they do to wave ops.
    is created again for a late lane. The same happens when the loop is in a
    helper called from both branches of an `if`. Reproduce it with
    `simt-step-runner --random-schedule`. Found on 2026-12-05.
+3. A wave op or `--collective-mem` collective that releases because its
+   missing lanes left the block (the release-on-prune loops in
+   `CPSInterpreter.h`) does not add its lanes to `collectiveExecutedMask`. A
+   lane that enters the block late then opens a new instance that waits for
+   them. In `if (tid < 3) { if (tid == 2) return; w1 = wave_count_bits;
+   w2 = wave_count_bits }`, lane 2's return releases w1 for lane 0, and a late
+   lane 1 waits at w1 for lane 0 while lane 0 waits at w2 for lane 1: with
+   `--lanes=4 --subgroup-width=4`, 4 of 100 random schedules deadlock under
+   the independent policy, 3 of 100 under `--sync-cf`. Found on 2026-12-05.
