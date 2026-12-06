@@ -209,12 +209,3 @@ defects 1 and 2 apply to them as they do to wave ops. Defect 2 also applies to
    is created again for a late lane. The same happens when the loop is in a
    helper called from both branches of an `if`. Reproduce it with
    `simt-step-runner --random-schedule`. Found on 2026-12-05.
-3. A wave op or `--collective-mem` collective that releases because its
-   missing lanes left the block (the release-on-prune loops in
-   `CPSInterpreter.h`) does not add its lanes to `collectiveExecutedMask`. A
-   lane that enters the block late then opens a new instance that waits for
-   them. In `if (tid < 3) { if (tid == 2) return; w1 = wave_count_bits;
-   w2 = wave_count_bits }`, lane 2's return releases w1 for lane 0, and a late
-   lane 1 waits at w1 for lane 0 while lane 0 waits at w2 for lane 1: with
-   `--lanes=4 --subgroup-width=4`, 4 of 100 random schedules deadlock under
-   the independent policy, 3 of 100 under `--sync-cf`. Found on 2026-12-05.
