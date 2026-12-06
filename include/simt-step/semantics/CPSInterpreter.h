@@ -557,6 +557,19 @@ public:
                                         *waveCtx, key, *collective, lane);
                                 waveCtx->collectiveTokenToOp[collectKey] = &*it;
                                 auto &syncPoint = waveCtx->collectives[collectKey];
+                                auto resOrErr =
+                                    evaluateValue(*waveCtx, key, it->getOperand(0),
+                                                  lane, ctx.activeMask,
+                                                  ctx.expectedMask);
+                                if (!resOrErr) {
+                                    llvm::consumeError(resOrErr.takeError());
+                                    llvm::report_fatal_error(
+                                        "collective memory op: failed to evaluate resource");
+                                }
+                                if (!resOrErr->isResource())
+                                    llvm::report_fatal_error(
+                                        "collective memory op: resource operand is not a resource");
+                                syncPoint.memoryResources[lane] = std::move(*resOrErr);
                                 auto idxOrErr =
                                     evaluateValue(*waveCtx, key, it->getOperand(1),
                                                   lane, ctx.activeMask,
@@ -1521,8 +1534,14 @@ private:
                 "collective memory op: missing expected mask");
 
         auto &mem = memoryMutable();
-        auto *mutableOp = const_cast<mlir::Operation *>(op);
-        mlir::Value res = mutableOp->getOperand(0);
+        // Each lane's buffer, evaluated in its own frame; inside a callee the
+        // op's resource operand is the callee's parameter, not the buffer.
+        auto resourceFor = [&](unsigned lane) -> mlir::Value {
+            auto resIt = syncPoint.memoryResources.find(lane);
+            if (resIt == syncPoint.memoryResources.end())
+                llvm::report_fatal_error("collective memory op: missing resource");
+            return resIt->second.asResource();
+        };
         if (isBufferLoad(const_cast<mlir::Operation *>(op))) {
             std::uint64_t mask = syncPoint.expectedMask;
             while (mask) {
@@ -1533,7 +1552,7 @@ private:
                     llvm::report_fatal_error(
                         "collective memory load: missing index");
                 int64_t idx = idxIt->second.asInt64();
-                auto resIt = mem.find(res);
+                auto resIt = mem.find(resourceFor(lane));
                 if (resIt == mem.end())
                     llvm::report_fatal_error("buffer.load: missing value at index");
                 auto valIt = resIt->second.find(idx);
@@ -1559,7 +1578,7 @@ private:
                     llvm::report_fatal_error(
                         "collective memory store: missing value");
                 int64_t idx = idxIt->second.asInt64();
-                mem[res][idx] = valIt->second;
+                mem[resourceFor(lane)][idx] = valIt->second;
             }
             return false;
         }
@@ -4867,6 +4886,7 @@ private:
             it->second.continuations.erase(lane);
             it->second.operandPacks.erase(lane);
             it->second.results.erase(lane);
+            it->second.memoryResources.erase(lane);
             it->second.memoryIndices.erase(lane);
             it->second.memoryValues.erase(lane);
             ensureExpectedCoversArrivals(it->second);
@@ -5111,6 +5131,7 @@ private:
             it->second.continuations.erase(lane);
             it->second.operandPacks.erase(lane);
             it->second.results.erase(lane);
+            it->second.memoryResources.erase(lane);
             it->second.memoryIndices.erase(lane);
             it->second.memoryValues.erase(lane);
             ensureExpectedCoversArrivals(it->second);
@@ -5370,6 +5391,7 @@ private:
             it->second.continuations.erase(lane);
             it->second.operandPacks.erase(lane);
             it->second.results.erase(lane);
+            it->second.memoryResources.erase(lane);
             it->second.memoryIndices.erase(lane);
             it->second.memoryValues.erase(lane);
             ensureExpectedCoversArrivals(it->second);

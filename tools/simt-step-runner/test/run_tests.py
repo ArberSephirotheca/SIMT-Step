@@ -29,7 +29,8 @@ RUNNER = Path(os.environ.get(
     HERE.parents[2] / "build/tools/simt-step-runner/simt-step-runner"))
 POLICY_FLAGS = {"independent": [], "collective-cf": ["--collective-cf"],
                 "sync-cf": ["--sync-cf"]}
-ENTRY = re.compile(r"buf\d+\[\d+\] = -?\d+")
+# The runner prints a buffer that is not a block argument as "res".
+ENTRY = re.compile(r"(?:buf\d+|res)\[\d+\] = -?\d+")
 
 
 def directives(text, name):

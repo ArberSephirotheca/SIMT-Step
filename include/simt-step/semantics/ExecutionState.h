@@ -120,6 +120,9 @@ struct CollectiveSyncPoint {
     llvm::DenseSet<LaneId> arrivals;
     llvm::DenseMap<LaneId, llvm::SmallVector<ValueT, 4>> operandPacks;
     llvm::DenseMap<LaneId, ValueT> results;
+    // The buffer each lane accesses, evaluated in the lane's frame: inside a
+    // callee the op's resource operand is the callee's own parameter.
+    llvm::DenseMap<LaneId, ValueT> memoryResources;
     llvm::DenseMap<LaneId, ValueT> memoryIndices;
     llvm::DenseMap<LaneId, ValueT> memoryValues;
     llvm::DenseMap<LaneId, StepT> continuations;
