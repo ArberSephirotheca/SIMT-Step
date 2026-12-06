@@ -21,17 +21,17 @@ same change. Line references are to commit `e3a0aafff`.
 ## Threads and waves
 
 - A launch has N threads, split into waves (subgroups) of width W:
-  wave = t / W, lane = t mod W (`SimpleProgram.cpp:75-91`). Both N (in
+  wave = t / W, lane = t mod W (`SimpleProgramRunner::runBlock`). Both N (in
   `simt-step-runner`) and W are capped at 64. Masks are 64-bit lane sets.
 - There are no workgroups. `subgroup_id` is the wave index, `lane_id` is the
   lane, and `dispatch_thread_id` is `wave * W + lane`.
 - Each wave has its own dynamic blocks, merge stack, and collective and sync
-  points (`ExecutionState.h:169-186`). Waves interact only through memory.
+  points (`WaveContext`). Waves interact only through memory.
 
 ## Dynamic blocks
 
 A dynamic block is one dynamic instance of a region: an MLIR block plus a
-sequence id (`ExecutionState.h:37-44`). It carries three lane masks:
+sequence id (`DynamicBlockKey`). It carries three lane masks:
 
 - `activeMask`: lanes running in the block now.
 - `expectedMask`: lanes that can still reach the block. This is the participant
@@ -64,8 +64,7 @@ the root.
 ## Scheduling
 
 - One step runs one lane until it suspends on an effect (a collective or a
-  sync point), splits at a control op, or halts
-  (`CPSInterpreter.h:301-321`, `4364-4480`).
+  sync point), splits at a control op, or halts (`runOne`, `processReady`).
 - A sync point is the barrier of one `--sync-mem` access or one `--sync-cf`
   control op. Like a collective, it is keyed by the op and the dynamic block,
   so two blocks that run the same op (a helper called from both branches of
@@ -76,8 +75,7 @@ the root.
   late joins it. It releases when every one of these lanes has arrived, or
   when the missing lanes leave the block.
 - **Invariant:** each lane has at most one live continuation. `pushReady` bumps
-  the lane's epoch, and the queue drops older entries for that lane
-  (`CPSInterpreter.h:4320`, `4735`).
+  the lane's epoch, and `processReady` drops older entries for that lane.
 - The ready queue is FIFO by default, seeded by wave then lane. Random mode
   picks a uniformly random entry with a seeded `std::mt19937_64`.
   `simt-step-runner` uses random mode with `--random-schedule` and maps
@@ -97,10 +95,10 @@ the root.
 ## Control flow and reconvergence
 
 - A lane never waits at a merge point. When it finishes a region, it resumes
-  the parent continuation at once (`handleReconvergence`,
-  `CPSInterpreter.h:5551-5559`). Reconvergence shows only through collectives:
-  an op after an `if`, `loop`, or `switch` runs in the parent block, whose
-  `expectedMask` still holds every lane that can reach it.
+  the parent continuation at once (`handleReconvergence`). Reconvergence shows
+  only through collectives: an op after an `if`, `loop`, or `switch` runs in
+  the parent block, whose `expectedMask` still holds every lane that can reach
+  it.
 - `if`: each lane evaluates the condition alone and enters then or else. With
   no else, a lane with a false condition resumes the parent.
 - `loop`: `condition` true enters the body; false exits, and the lane resumes
@@ -160,10 +158,9 @@ semantics.
 ## Not implemented
 
 - Besides the structured control-flow ops, the interpreter runs only the ops
-  that `SimpleSemantics::evalOperation` dispatches
-  (`SimpleSemantics.cpp:64-151`): `dispatch_thread_id`, `lane_id`,
-  `subgroup_id`, `buffer.load`, `buffer.store`, the wave ops listed above,
-  `func.call`, `func.return`, `simt_step.return`, and the arith ops
+  that `SimpleSemantics::evalOperation` dispatches: `dispatch_thread_id`,
+  `lane_id`, `subgroup_id`, `buffer.load`, `buffer.store`, the wave ops listed
+  above, `func.call`, `func.return`, `simt_step.return`, and the arith ops
   `constant`, `addi`, `muli`, `remsi`, `andi`, `ori`, `cmpi`, `select`, and
   `index_cast`.
 - Every other op prints "unsupported op" and produces no value. Examples are
@@ -176,12 +173,12 @@ semantics.
   selector that fails counts as 0.
 - There is no step limit. Deadlock is found only when the ready queue is
   empty: pending collectives or sync points, or lanes that did not return,
-  fail the run (`SimpleProgram.cpp:138-236`).
+  fail the run (`SimpleProgramRunner::runBlock`).
 
 ## Determinism oracle
 
 `simt-step-fuzz --run --trials K` runs trial 0 with the base schedule seed and
-compares trials 1 to K-1 with it (`tools/simt-step-fuzz/main.cpp:549-572`).
+compares trials 1 to K-1 with it (`main` in `tools/simt-step-fuzz/main.cpp`).
 
 - By default it compares per-lane completion only. Kernels are void and
   `func.return` records no value, so this checks that every trial finishes
@@ -197,9 +194,12 @@ defects 1 and 2 apply to them as they do to wave ops. Defect 2 also applies to
 `--sync-mem` loads and stores.
 
 1. A late arrival at a collective opens a new instance while the old one
-   still holds results (`ensureCollectiveEpochForLane`,
-   `CPSInterpreter.h:900-902`). Two late lanes can then wait for each other.
-   Reproduce: `simt-step-fuzz --seed=4 --run --trials=4 --lanes=8 --subgroup-width=4`.
+   still holds results (`ensureCollectiveEpochForLane`). Two late lanes can
+   then wait for each other. With `--lanes=4 --subgroup-width=4`, a loop of
+   4 - tid iterations whose body is `if (true) { wave_count_bits }`, followed
+   by a wave op, deadlocks on 19 of 100 random schedules under the
+   independent policy and 17 of 100 under `--sync-cf`. Also:
+   `simt-step-fuzz --seed=4 --run --trials=4 --lanes=8 --subgroup-width=4`.
 2. Under the independent policy, a loop inside an `if` or a switch case can
    deadlock on some schedules, with no `continue` or `break`. Example:
    `if (tid != 0) { loop { wave_count_bits } }` followed by a collective

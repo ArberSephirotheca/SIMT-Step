@@ -4,10 +4,10 @@
 // for an earlier lane, that lane has run it, so a lane that enters later must
 // not wait for it there while it waits at the second wave op. The counts
 // depend on the schedule, so they are not stored. The failure needs a rare
-// order, so this test runs 100 seeds.
+// order, so this test runs 100 seeds; collective-cf cannot reach it.
 //
 // ARGS: --lanes=4 --subgroup-width=4
-// POLICIES: independent collective-cf sync-cf
+// POLICIES: independent sync-cf
 // SEEDS: 100
 // MEMORY: buf0[0] = 1
 // MEMORY: buf0[1] = 1
