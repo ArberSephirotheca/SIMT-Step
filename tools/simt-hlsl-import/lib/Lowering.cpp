@@ -3558,9 +3558,13 @@ static bool collectLoopMutations(
       return false;
   }
 
+  // A variable declared in the body, such as an inner loop's counter, is new
+  // in each iteration; the loop carries only variables that have a value
+  // before it, as an if does.
   llvm::SmallPtrSet<const clang::ValueDecl *, 8> mutatedSet;
-  mutatedSet.insert(analysisCtx.mutatedVars.begin(),
-                    analysisCtx.mutatedVars.end());
+  for (const clang::ValueDecl *vd : analysisCtx.mutatedVars)
+    if (ctx.valueMap.count(vd))
+      mutatedSet.insert(vd);
 
   metadata.carriedVars.assign(mutatedSet.begin(), mutatedSet.end());
   llvm::sort(metadata.carriedVars,
