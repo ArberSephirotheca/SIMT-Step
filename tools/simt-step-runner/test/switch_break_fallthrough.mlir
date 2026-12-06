@@ -1,7 +1,7 @@
 // Lane 0 falls from case 0 into case 1 and breaks there, from inside an if.
 // It must leave case 1 before the second collective, and never reach the
-// default case, into which lanes 1 and 2 fall through. (A break needs an
-// enclosing loop, so the switch sits in a one-iteration loop.)
+// default case, into which lanes 1 and 2 fall through. (The switch sits in a
+// one-iteration loop, so the break must leave the switch, not the loop.)
 //
 // ARGS: --lanes=4 --subgroup-width=4
 // POLICIES: independent collective-cf sync-cf

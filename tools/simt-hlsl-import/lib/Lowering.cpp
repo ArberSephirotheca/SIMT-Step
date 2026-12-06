@@ -1425,10 +1425,7 @@ struct AnalysisInterpreter
     return true;
   }
 
-  bool emitSwitchBreak(SwitchFrame &switchFrame,
-                       simt_hlsl_import::SourceLoc) {
-    if (switchFrame.metadata && switchFrame.activeCase)
-      switchFrame.activeCase->hasBreak = true;
+  bool emitSwitchBreak(SwitchFrame &, simt_hlsl_import::SourceLoc) {
     ctx.emittedTerminator = true;
     return true;
   }
@@ -4320,9 +4317,9 @@ static bool lowerSwitchStmt(const clang::SwitchStmt *switchStmt,
                  return lhs < rhs;
                });
 
-    // A top-level return sets emittedTerminator; a return nested in an if
+    // A top-level break or return sets emittedTerminator; one nested in an if
     // leaves the other lanes to fall through.
-    if (!analysisCtx.emittedTerminator && !caseMeta.hasBreak) {
+    if (!analysisCtx.emittedTerminator) {
       caseMeta.hasFallthrough = true;
       if (caseIndex + 1 < cases.size())
         caseMeta.fallthroughIndex = caseIndex + 1;
