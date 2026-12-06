@@ -461,8 +461,16 @@ mlir::LogicalResult BreakOp::verify() {
 
 mlir::LogicalResult ReturnOp::verify() {
   auto function = getOperation()->getParentOfType<mlir::func::FuncOp>();
-  if (!function || function.getFunctionType().getNumResults() != 0)
-    return emitOpError("requires an enclosing void function");
+  if (!function)
+    return emitOpError("requires an enclosing function");
+  auto resultTypes = function.getFunctionType().getResults();
+  if (getOperands().size() != resultTypes.size())
+    return emitOpError("operand count must match the enclosing function's "
+                       "result count");
+  for (auto [operand, type] : llvm::zip(getOperands(), resultTypes))
+    if (operand.getType() != type)
+      return emitOpError("operand types must match the enclosing function's "
+                         "result types");
   return mlir::success();
 }
 

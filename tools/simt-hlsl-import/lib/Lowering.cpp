@@ -2093,30 +2093,6 @@ void EmitInterpreter::emitReturn(std::optional<mlir::Value> value,
   bool expectsValue = static_cast<bool>(ctx.returnType) &&
                       !mlir::isa<mlir::NoneType>(ctx.returnType);
   mlir::Location mlirLoc = resolveLoc(loc, ctx);
-  // func.return may only end the function body. A return nested in an if or
-  // loop region uses simt_step.return, which carries no value. A switch case
-  // block must end with simt_step.yield, so a return there goes in an if
-  // whose condition is true; the case's yield after it is never reached.
-  mlir::Operation *parentOp = ctx.builder.getBlock()->getParentOp();
-  if (mlir::isa<simt::dialect::SwitchOp>(parentOp)) {
-    if (value || expectsValue) {
-      signalError(ctx, loc,
-                  "return with a value inside control flow is not supported");
-      return;
-    }
-    mlir::Value always =
-        ctx.builder.create<mlir::arith::ConstantIntOp>(mlirLoc, 1, 1);
-    auto ifOp = ctx.builder.create<simt::dialect::IfOp>(
-        mlirLoc, mlir::TypeRange{}, always, /*withElseRegion=*/false);
-    mlir::Block &thenBlock = ifOp.getThenRegion().front();
-    thenBlock.clear();
-    mlir::OpBuilder::atBlockEnd(&thenBlock)
-        .create<simt::dialect::ReturnOp>(mlirLoc);
-    ctx.emittedTerminator = true;
-    return;
-  }
-  bool nested = !mlir::isa<mlir::func::FuncOp>(parentOp);
-
   if (value) {
     if (!expectsValue) {
       signalError(ctx, loc, "unexpected return value in void function");
@@ -2126,21 +2102,32 @@ void EmitInterpreter::emitReturn(std::optional<mlir::Value> value,
       signalError(ctx, loc, "return type mismatch");
       return;
     }
-    if (nested) {
-      signalError(ctx, loc,
-                  "return with a value inside control flow is not supported");
-      return;
-    }
-    ctx.builder.create<mlir::func::ReturnOp>(mlirLoc, *value);
+  } else if (expectsValue) {
+    signalError(ctx, loc, "missing return value");
+    return;
+  }
+  llvm::SmallVector<mlir::Value, 1> operands;
+  if (value)
+    operands.push_back(*value);
+
+  // func.return may only end the function body. A return nested in an if,
+  // loop, or switch region uses simt_step.return with the same operands. A
+  // switch case block must end with simt_step.yield, so a return there goes in
+  // an if whose condition is true; the case's yield after it is never reached.
+  mlir::Operation *parentOp = ctx.builder.getBlock()->getParentOp();
+  if (mlir::isa<mlir::func::FuncOp>(parentOp)) {
+    ctx.builder.create<mlir::func::ReturnOp>(mlirLoc, operands);
+  } else if (mlir::isa<simt::dialect::SwitchOp>(parentOp)) {
+    mlir::Value always =
+        ctx.builder.create<mlir::arith::ConstantIntOp>(mlirLoc, 1, 1);
+    auto ifOp = ctx.builder.create<simt::dialect::IfOp>(
+        mlirLoc, mlir::TypeRange{}, always, /*withElseRegion=*/false);
+    mlir::Block &thenBlock = ifOp.getThenRegion().front();
+    thenBlock.clear();
+    mlir::OpBuilder::atBlockEnd(&thenBlock)
+        .create<simt::dialect::ReturnOp>(mlirLoc, operands);
   } else {
-    if (expectsValue) {
-      signalError(ctx, loc, "missing return value");
-      return;
-    }
-    if (nested)
-      ctx.builder.create<simt::dialect::ReturnOp>(mlirLoc);
-    else
-      ctx.builder.create<mlir::func::ReturnOp>(mlirLoc);
+    ctx.builder.create<simt::dialect::ReturnOp>(mlirLoc, operands);
   }
   ctx.emittedTerminator = true;
 }

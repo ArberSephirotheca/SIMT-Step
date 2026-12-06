@@ -115,8 +115,9 @@ the root.
   of every nested `if` and switch block of the iteration, including the later
   cases it could fall into.
 - `func.return` and `simt_step.return`: in a callee, the lane resumes the
-  caller after the call; in the kernel, the lane completes and leaves every
-  `expectedMask`.
+  caller after the call, with the returned value as the call's result; in the
+  kernel, the lane completes and leaves every `expectedMask`.
+  `simt_step.return` ends a nested region and carries the function's results.
 - Calls: recursion, external callees, and calls with more than one result are
   fatal errors.
 
