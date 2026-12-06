@@ -2165,14 +2165,18 @@ private:
 
         // NOTE: `waveCtx.blocks` is a DenseMap; inserting can rehash and invalidate
         // references. Insert both keys before taking references.
-        waveCtx.blocks.try_emplace(prepKey);
-        waveCtx.blocks.try_emplace(bodyKey);
+        bool insertedPrep = waveCtx.blocks.try_emplace(prepKey).second;
+        bool insertedBody = waveCtx.blocks.try_emplace(bodyKey).second;
 
+        // A new instance's first iteration expects every lane that can still
+        // reach the loop. A lane that joins an existing instance adds only
+        // itself: the other lanes in those masks are the ones still in that
+        // iteration, and a lane that has moved on must stay out.
         auto &prepareCtx = waveCtx.blocks.find(prepKey)->second;
         prepareCtx.block = prepareBlock;
         prepareCtx.sequenceId = prepKey.sequenceId;
         prepareCtx.parentKey = key;
-        if (prepareCtx.expectedMask == 0)
+        if (insertedPrep)
             prepareCtx.expectedMask = loopExpected;
         prepareCtx.expectedMask |= laneBit;
         prepareCtx.activeMask |= laneBit;
@@ -2189,8 +2193,9 @@ private:
         bodyCtx.block = bodyBlock;
         bodyCtx.sequenceId = bodyKey.sequenceId;
         bodyCtx.parentKey = prepKey;
-        if (bodyCtx.expectedMask == 0)
+        if (insertedBody)
             bodyCtx.expectedMask = loopExpected;
+        bodyCtx.expectedMask |= laneBit;
         bodyCtx.activeMask &= ~laneBit;
         bodyCtx.completedMask &= ~laneBit;
         bodyCtx.loopOp = loopOp.getOperation();
