@@ -113,18 +113,29 @@ class ExitPatterns(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("conflicts", result.stderr)
 
-    def test_return_requires_void_function(self):
-        with tempfile.TemporaryDirectory() as directory:
-            source = Path(directory) / "invalid-return.mlir"
-            source.write_text('''module {
+    def test_return_must_match_function_results(self):
+        cases = {
+            "missing-value.mlir": ('''module {
   func.func @main() -> i32 {
     "simt_step.return"() : () -> ()
   }
 }
-''')
-            result = run(RUNNER, source, ok=False)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn("requires an enclosing void function", result.stderr)
+''', "operand count must match the enclosing function's result count"),
+            "wrong-type.mlir": ('''module {
+  func.func @main() -> i32 {
+    %t = arith.constant true
+    "simt_step.return"(%t) : (i1) -> ()
+  }
+}
+''', "operand types must match the enclosing function's result types"),
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            for name, (text, message) in cases.items():
+                source = Path(directory) / name
+                source.write_text(text)
+                result = run(RUNNER, source, ok=False)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
 
     def test_default_unchanged(self):
         for seed in (0, 1, 7):
