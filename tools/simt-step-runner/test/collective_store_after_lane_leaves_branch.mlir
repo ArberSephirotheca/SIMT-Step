@@ -3,10 +3,10 @@
 // When lane 2's return releases the first store for an earlier lane, that lane
 // has run it, so a lane that enters later must not wait for it there while it
 // waits at the second store. The failure needs a rare order, so this test
-// runs 100 seeds.
+// runs 100 seeds; collective-cf cannot reach it.
 //
 // ARGS: --lanes=4 --subgroup-width=4 --collective-mem
-// POLICIES: independent collective-cf sync-cf
+// POLICIES: independent sync-cf
 // SEEDS: 100
 // MEMORY: buf0[0] = 1
 // MEMORY: buf0[1] = 1
