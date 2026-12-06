@@ -189,18 +189,10 @@ compares trials 1 to K-1 with it (`main` in `tools/simt-step-fuzz/main.cpp`).
 ## Known defects
 
 Found on 2026-12-04 unless noted; each was reproduced. Remove an entry when its fix lands.
-Under `--collective-mem`, buffer loads and stores are collectives too, so
-defects 1 and 2 apply to them as they do to wave ops. Defect 2 also applies to
-`--sync-mem` loads and stores.
+Under `--collective-mem` and `--sync-mem`, buffer loads and stores are
+collectives or sync points, so defect 1 applies to them as it does to wave ops.
 
-1. A late arrival at a collective opens a new instance while the old one
-   still holds results (`ensureCollectiveEpochForLane`). Two late lanes can
-   then wait for each other. With `--lanes=4 --subgroup-width=4`, a loop of
-   4 - tid iterations whose body is `if (true) { wave_count_bits }`, followed
-   by a wave op, deadlocks on 19 of 100 random schedules under the
-   independent policy and 17 of 100 under `--sync-cf`. Also:
-   `simt-step-fuzz --seed=4 --run --trials=4 --lanes=8 --subgroup-width=4`.
-2. Under the independent policy, a loop inside an `if` or a switch case can
+1. Under the independent policy, a loop inside an `if` or a switch case can
    deadlock on some schedules, with no `continue` or `break`. Example:
    `if (tid != 0) { loop { wave_count_bits } }` followed by a collective
    deadlocks on 1 of 40 random schedules. A collective in a new instance of
@@ -208,4 +200,6 @@ defects 1 and 2 apply to them as they do to wave ops. Defect 2 also applies to
    the later collective. Suspected cause: a loop frame that was already popped
    is created again for a late lane. The same happens when the loop is in a
    helper called from both branches of an `if`. Reproduce it with
-   `simt-step-runner --random-schedule`. Found on 2026-12-05.
+   `simt-step-runner --random-schedule`, or with
+   `simt-step-fuzz --seed=4 --run --trials=4 --lanes=8 --subgroup-width=4`,
+   whose program has loops inside switch cases. Found on 2026-12-05.
