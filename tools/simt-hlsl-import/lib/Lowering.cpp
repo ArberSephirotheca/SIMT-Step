@@ -4349,7 +4349,11 @@ static bool lowerSwitchStmt(const clang::SwitchStmt *switchStmt,
         caseMeta.fallsThroughToExit = true;
     }
 
-    mutatedSet.insert(caseMutated.begin(), caseMutated.end());
+    // A variable declared in a case, such as a loop counter, has no value
+    // before the switch, so the switch does not carry it.
+    for (const clang::ValueDecl *vd : caseMutated)
+      if (ctx.valueMap.count(vd))
+        mutatedSet.insert(vd);
   }
 
   switchMeta.carriedVars.assign(mutatedSet.begin(), mutatedSet.end());
