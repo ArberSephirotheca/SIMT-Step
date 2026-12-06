@@ -191,5 +191,13 @@ compares trials 1 to K-1 with it (`main` in `tools/simt-step-fuzz/main.cpp`).
 
 ## Known defects
 
-None are known. Add an entry with a reproducer when a defect is found, and
-remove it when its fix lands.
+Found on 2026-12-06; each was reproduced. Remove an entry when its fix lands.
+
+1. Lanes in different iterations of one loop instance can wait for each
+   other: a collective or `--sync-cf` barrier in iteration 0 still expects a
+   lane that has moved on to iteration 2, while that lane waits there for the
+   first one. It has been seen only in generated
+   programs with nested loops, switches, `break`, and `continue`; they are
+   in `tools/simt-step-runner/known-defects/`, with commands and rates in
+   their header comments. `simt-step-fuzz` did not hit it in seeds 0-150 with
+   its three profiles, `--sync-cf`, or a high break and continue rate.
