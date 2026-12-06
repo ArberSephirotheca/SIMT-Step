@@ -88,12 +88,19 @@ static std::string buildFloatTag(mlir::FloatType type) {
   return "";
 }
 
-static void ensureYield(LoweringContext &branchCtx, mlir::Region &region,
+// Whether the block that ctx inserts into already ends with a terminator op.
+// An if whose branches all end in a terminator sets emittedTerminator, but the
+// block still ends with that if, so it needs a terminator that no lane
+// reaches; decide by the block, not by emittedTerminator.
+static bool endsWithTerminator(LoweringContext &ctx) {
+  mlir::Block *block = ctx.builder.getBlock();
+  return block && !block->empty() &&
+         block->back().hasTrait<mlir::OpTrait::IsTerminator>();
+}
+
+static void ensureYield(mlir::Region &region,
                         llvm::ArrayRef<mlir::Value> operands,
                         mlir::Location loc) {
-  if (operands.empty() || branchCtx.emittedTerminator)
-    return;
-
   mlir::Block &block = region.front();
   if (!block.empty()) {
     mlir::Operation &terminator = block.back();
@@ -368,7 +375,7 @@ struct EmitInterpreter
       if (thenClosed)
         return !parent.failed;
       thenClosed = true;
-      if (!thenCtxStorage || mutated.empty())
+      if (!thenCtxStorage)
         return !parent.failed;
 
       llvm::SmallVector<mlir::Value, 8> operands;
@@ -387,7 +394,7 @@ struct EmitInterpreter
         }
         operands.push_back(value);
       }
-      ensureYield(*thenCtxStorage, ifOp.getThenRegion(), operands, loc);
+      ensureYield(ifOp.getThenRegion(), operands, loc);
       return !parent.failed;
     }
 
@@ -395,7 +402,7 @@ struct EmitInterpreter
       if (elseClosed)
         return !parent.failed;
       elseClosed = true;
-      if (!elseCtxStorage || mutated.empty())
+      if (!elseCtxStorage)
         return !parent.failed;
 
       llvm::SmallVector<mlir::Value, 8> operands;
@@ -414,7 +421,7 @@ struct EmitInterpreter
         }
         operands.push_back(value);
       }
-      ensureYield(*elseCtxStorage, ifOp.getElseRegion(), operands, loc);
+      ensureYield(ifOp.getElseRegion(), operands, loc);
       return !parent.failed;
     }
 
@@ -431,7 +438,7 @@ struct EmitInterpreter
         }
         operands.push_back(it->second);
       }
-      ensureYield(parent, ifOp.getElseRegion(), operands, loc);
+      ensureYield(ifOp.getElseRegion(), operands, loc);
       return !parent.failed;
     }
 
@@ -3909,7 +3916,7 @@ static bool lowerForStmt(const clang::ForStmt *forStmt, LoweringContext &ctx,
     }
   }
 
-  if (!bodyCtx.emittedTerminator && !loopScope.isAnalysisOnly()) {
+  if (!endsWithTerminator(bodyCtx) && !loopScope.isAnalysisOnly()) {
     llvm::SmallVector<mlir::Value, 8> yieldOperands;
     yieldOperands.reserve(mutatedVars.size());
     for (const clang::ValueDecl *vd : mutatedVars) {
@@ -3992,7 +3999,7 @@ static bool lowerWhileStmt(const clang::WhileStmt *whileStmt,
       return false;
   }
 
-  if (!bodyCtx.emittedTerminator) {
+  if (!endsWithTerminator(bodyCtx)) {
     if (!loopScope.isAnalysisOnly()) {
       llvm::SmallVector<mlir::Value, 8> yieldOperands;
       yieldOperands.reserve(mutatedVars.size());
@@ -4173,7 +4180,7 @@ static bool lowerDoStmt(const clang::DoStmt *doStmt, LoweringContext &ctx,
       return false;
   }
 
-  if (!bodyCtx.emittedTerminator && !loopScope.isAnalysisOnly()) {
+  if (!endsWithTerminator(bodyCtx) && !loopScope.isAnalysisOnly()) {
     llvm::SmallVector<mlir::Value, 8> yieldOperands;
     yieldOperands.reserve(mutatedVars.size() +
                           (loopScope.hasFirstIterFlag() ? 1 : 0));
@@ -4481,7 +4488,7 @@ static bool lowerSwitchStmt(const clang::SwitchStmt *switchStmt,
       }
     }
 
-    if (!caseCtx.emittedTerminator) {
+    if (!endsWithTerminator(caseCtx)) {
       llvm::SmallVector<mlir::Value, 8> yieldValues;
       yieldValues.reserve(mutatedVars.size());
       for (auto [index, vd] : llvm::enumerate(mutatedVars)) {
@@ -4703,13 +4710,7 @@ public:
     if (ctx.failed)
       return false;
 
-    // An if whose branches all return sets emittedTerminator, but the body
-    // block still ends with that if, so check the block itself.
-    mlir::Block *bodyBlock = ctx.builder.getBlock();
-    bool hasTerminator =
-        !bodyBlock->empty() &&
-        bodyBlock->back().hasTrait<mlir::OpTrait::IsTerminator>();
-    if (!hasTerminator) {
+    if (!endsWithTerminator(ctx)) {
       bool expectsValue = static_cast<bool>(ctx.returnType) &&
                           !mlir::isa<mlir::NoneType>(ctx.returnType);
       if (expectsValue) {
