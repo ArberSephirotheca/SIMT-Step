@@ -445,7 +445,13 @@ public:
       reportError(loc, "CUDA kernels in the first slice must return void");
       return;
     }
-    ctx.builder.create<mlir::func::ReturnOp>(resolveLoc(loc, ctx));
+    // func.return may only end the function body; a return nested in an if
+    // uses simt_step.return, as in the HLSL importer.
+    mlir::Location mlirLoc = resolveLoc(loc, ctx);
+    if (mlir::isa<mlir::func::FuncOp>(ctx.builder.getBlock()->getParentOp()))
+      ctx.builder.create<mlir::func::ReturnOp>(mlirLoc);
+    else
+      ctx.builder.create<simt::dialect::ReturnOp>(mlirLoc);
     ctx.emittedTerminator = true;
   }
 
