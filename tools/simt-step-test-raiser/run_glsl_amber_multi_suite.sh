@@ -113,6 +113,7 @@ for suite_dir in "${SUITES[@]}"; do
       "$RAISER_BIN"
       "$mlir"
       --mlir-to-glsl-amber
+      --no-wrapper
       --no-f64
       -o "$amber"
     )
