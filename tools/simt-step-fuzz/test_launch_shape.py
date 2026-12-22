@@ -95,6 +95,16 @@ class LaunchShape(unittest.TestCase):
             self.assertIsNone(re.search("SubgroupSizeControl|SUBGROUP|WaveSize",
                                         result.stdout), result.stdout)
 
+    def test_failed_launch_is_an_error(self):
+        for runtime in ("cuda", "hip"):
+            result = self.raise_program(
+                runtime, "simt.num_threads = [32, 1, 1], simt.subgroup_width = 32 : i64")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            launch, check, copy = (result.stdout.index(text) for text in (
+                "kernel_main<<<", f"if (launchError != {runtime}Success)",
+                f"{runtime}MemcpyDeviceToHost"))
+            self.assertTrue(launch < check < copy, result.stdout)
+
     def test_raiser_rejects_bad_width(self):
         cases = {
             "": "@main has no integer simt.subgroup_width attribute",

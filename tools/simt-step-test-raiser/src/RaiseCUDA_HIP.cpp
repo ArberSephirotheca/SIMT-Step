@@ -165,7 +165,18 @@ LogicalResult emitHarness(Operation *op, HarnessProps props) override {
             os << ", ";
     }
     os << ");\n";
-    os << runtime << "DeviceSynchronize();\n";
+    // Without this check, a launch that the driver refuses looks like a
+    // mismatch in every buffer entry.
+    os << runtime << "Error_t launchError = " << runtime << "GetLastError();\n";
+    os << "if (launchError == " << runtime << "Success) launchError = "
+       << runtime << "DeviceSynchronize();\n";
+    os << "if (launchError != " << runtime << "Success){\n";
+    os.indent();
+    os << "fprintf(stderr, \"kernel launch failed: %s\\n\", "
+       << runtime << "GetErrorString(launchError));\n";
+    os << "return 1;\n";
+    os.unindent();
+    os << "}\n";
 
     for (auto [i, info] : llvm::enumerate(resourceInfos)) {
         const bool isShared =
