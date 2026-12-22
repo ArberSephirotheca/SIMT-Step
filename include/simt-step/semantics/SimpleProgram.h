@@ -71,6 +71,11 @@ struct BufferOptions {
     std::optional<int64_t> fill;
 };
 
+/// Set the active mask and the subgroup width of `context` for a launch of
+/// `lanes` threads. Lane masks have 64 bits, so both must be in 1..64.
+llvm::Error setLaunchShape(SemanticsContext &context, unsigned lanes,
+                           unsigned subgroupWidth);
+
 struct RunOperationOptions {
     llvm::StringRef entry = "main";
     unsigned lanes = 4;

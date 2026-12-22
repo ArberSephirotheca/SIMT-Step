@@ -188,7 +188,7 @@ This script is a “corpus builder”: it keeps trying seeds until it finds prog
 ### Core
 - `--out-dir`: where `.mlir/.yaml/manifest.jsonl` are written.
 - `--count`: number of programs to accept.
-- `--lanes`, `--subgroup-width`: execution shape for generation + oracle.
+- `--lanes`, `--subgroup-width`: execution shape for generation + oracle, 1 to 64 each.
 
 ### Determinism filtering (oracle)
 - `--trials K`: run the interpreter `K` times with different schedule seeds and require identical final state.

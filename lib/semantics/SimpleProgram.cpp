@@ -67,10 +67,9 @@ llvm::Error SimpleProgramRunner::runBlock(mlir::Block *block,
         context.activeMask ? context.activeMask : ((1ull << 4) - 1ull);
     std::uint32_t subgroupWidth =
         context.subgroupWidth ? context.subgroupWidth : 8;
-    if (subgroupWidth == 0)
-        subgroupWidth = 1;
     if (subgroupWidth > 64)
-        subgroupWidth = 64;
+        return llvm::createStringError("subgroup width must be in 1..64, got %u",
+                                       subgroupWidth);
 
     llvm::DenseMap<WaveId, std::uint64_t> waveMasks;
     llvm::SmallVector<WaveId, 8> waveIds;
@@ -263,6 +262,17 @@ SimpleProgramRunner::buildStepForIterator(WaveId wave,
     return interpreter_.makeNextOp(wave, key, block, it, context, lane);
 }
 
+llvm::Error setLaunchShape(SemanticsContext &context, unsigned lanes,
+                           unsigned subgroupWidth) {
+    if (lanes < 1 || lanes > 64 || subgroupWidth < 1 || subgroupWidth > 64)
+        return llvm::createStringError(
+            "lanes and subgroup width must be in 1..64, got %u and %u", lanes,
+            subgroupWidth);
+    context.activeMask = lanes == 64 ? ~0ull : (1ull << lanes) - 1ull;
+    context.subgroupWidth = subgroupWidth;
+    return llvm::Error::success();
+}
+
 mlir::LogicalResult runOperationToBuffer(
     mlir::Operation &op,
     unsigned bufferArgIndex,
@@ -379,11 +389,12 @@ mlir::LogicalResult runOperationToBuffers(
 
     ExecutionPolicy defaultPolicy;
     SemanticsContext semaCtx;
-    unsigned width =
-        std::min<unsigned>(64, std::max<unsigned>(1, options.lanes));
-    semaCtx.activeMask =
-        width >= 64 ? ~0ull : ((1ull << static_cast<std::uint64_t>(width)) - 1ull);
-    semaCtx.subgroupWidth = std::max<unsigned>(1, options.subgroupWidth);
+    if (llvm::Error err =
+            setLaunchShape(semaCtx, options.lanes, options.subgroupWidth)) {
+        llvm::errs() << "runOperationToBuffers: "
+                     << llvm::toString(std::move(err)) << "\n";
+        return mlir::failure();
+    }
     semaCtx.policy = options.policy ? options.policy : &defaultPolicy;
 
     SimpleProgramRunner runner;

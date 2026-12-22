@@ -225,10 +225,11 @@ int main(int argc, char **argv) {
         execPolicy.memoryOps = simt::semantics::ExecutionMode::Synchronous;
 
     simt::semantics::SemanticsContext semaCtx;
-    unsigned width = std::min<unsigned>(64, std::max<unsigned>(1, numLanes));
-    semaCtx.activeMask =
-        width >= 64 ? ~0ull : ((1ull << static_cast<std::uint64_t>(width)) - 1ull);
-    semaCtx.subgroupWidth = std::max<unsigned>(1, subgroupWidth);
+    if (llvm::Error err = simt::semantics::setLaunchShape(semaCtx, numLanes,
+                                                          subgroupWidth)) {
+        llvm::errs() << "error: " << llvm::toString(std::move(err)) << "\n";
+        return 1;
+    }
     semaCtx.policy = &execPolicy;
 
     simt::semantics::SimpleSemantics::clearMemory();

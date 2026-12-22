@@ -347,12 +347,18 @@ int main(int argc, char **argv) {
         llvm::cl::init(""));
     llvm::cl::ParseCommandLineOptions(argc, argv, "simt-step fuzz driver\n");
 
+    simt::semantics::SemanticsContext semaCtx;
+    if (llvm::Error err = simt::semantics::setLaunchShape(semaCtx, numLanes,
+                                                          subgroupWidth)) {
+        llvm::errs() << "error: " << llvm::toString(std::move(err)) << "\n";
+        return 1;
+    }
     if (exitPattern != ExitPattern::None) {
         if (uniformSubgroupOnly) {
             llvm::errs() << "error: --exit-pattern conflicts with --uniform-subgroup-only\n";
             return 1;
         }
-        if (numLanes < 2 || numLanes > 64 || subgroupWidth < 2 || subgroupWidth > 64) {
+        if (numLanes < 2 || subgroupWidth < 2) {
             llvm::errs() << "error: exit patterns require 2..64 threads and subgroup width 2..64\n";
             return 1;
         }
@@ -398,7 +404,7 @@ int main(int argc, char **argv) {
 
     simt::fuzz::GeneratorConfig cfg;
     cfg.numThreads = {static_cast<std::int64_t>(numLanes), 1, 1};
-    cfg.subgroupWidth = std::max<unsigned>(1, subgroupWidth);
+    cfg.subgroupWidth = subgroupWidth;
     cfg.seed = seedOpt;
     cfg.exitPattern = exitPattern;
     cfg.complexHelper = complexHelper || helperSubgroupIds;
@@ -508,11 +514,6 @@ int main(int argc, char **argv) {
         execPolicy.memoryOps = simt::semantics::ExecutionMode::Collective;
     else if (syncMemory)
         execPolicy.memoryOps = simt::semantics::ExecutionMode::Synchronous;
-    simt::semantics::SemanticsContext semaCtx;
-    unsigned width = std::min<unsigned>(64, std::max<unsigned>(1, numLanes));
-    semaCtx.activeMask =
-        width >= 64 ? ~0ull : ((1ull << static_cast<std::uint64_t>(width)) - 1ull);
-    semaCtx.subgroupWidth = std::max<unsigned>(1, subgroupWidth);
     semaCtx.policy = &execPolicy;
     auto runTrial = [&](std::uint64_t seed,
                         simt::semantics::TraceJsonWriter *traceWriter)

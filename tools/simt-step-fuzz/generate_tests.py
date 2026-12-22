@@ -187,11 +187,13 @@ def main():
 
     if args.lanes is None:
         args.lanes = args.subgroup_width
+    if not (1 <= args.lanes <= 64 and 1 <= args.subgroup_width <= 64):
+        parser.error("--lanes and --subgroup-width must be in 1..64")
 
     if args.exit_pattern != "none":
         if args.uniform_subgroup_only:
             parser.error("--exit-pattern conflicts with --uniform-subgroup-only")
-        if not (2 <= args.lanes <= 64 and 2 <= args.subgroup_width <= 64):
+        if args.lanes < 2 or args.subgroup_width < 2:
             parser.error("exit patterns require 2..64 threads and subgroup width 2..64")
         if args.sync_cf:
             parser.error("exit probes use --collective-cf, not --sync-cf")

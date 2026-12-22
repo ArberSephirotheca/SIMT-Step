@@ -21,8 +21,8 @@ same change. Line references are to commit `e3a0aafff`.
 ## Threads and waves
 
 - A launch has N threads, split into waves (subgroups) of width W:
-  wave = t / W, lane = t mod W (`SimpleProgramRunner::runBlock`). Both N (in
-  `simt-step-runner`) and W are capped at 64. Masks are 64-bit lane sets.
+  wave = t / W, lane = t mod W (`SimpleProgramRunner::runBlock`). Masks are
+  64-bit lane sets, so N and W must be in 1..64 (`setLaunchShape`).
 - There are no workgroups. `subgroup_id` is the wave index, `lane_id` is the
   lane, and `dispatch_thread_id` is `wave * W + lane`.
 - Each wave has its own dynamic blocks, merge stack, and collective and sync
