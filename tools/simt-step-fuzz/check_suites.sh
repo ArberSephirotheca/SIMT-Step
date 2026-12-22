@@ -12,9 +12,10 @@ usage() {
 Usage:
   check_suites.sh [--update]
 
-Regenerates the first 50 tests of each standard suite and compares their
-digests with tools/simt-step-fuzz/suites.sha256. A mismatch means the
-generator or the oracle changed what generate_suites.sh produces.
+Regenerates the first 50 tests of each standard suite for the subgroup widths
+16, 32, and 64, and compares their digests with
+tools/simt-step-fuzz/suites.sha256. A mismatch means the generator or the
+oracle changed what generate_suites.sh produces.
 
   --update    Rewrite suites.sha256 from the current generator.
 
@@ -47,17 +48,25 @@ EOF
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
-OUT_ROOT="$tmp" FUZZER_BIN="$FUZZER_BIN" COUNT="$COUNT" \
-  "$ROOT_DIR/tools/simt-step-fuzz/generate_suites.sh" > /dev/null
-
-suites=(fuzz-tests_uniform fuzz-tests-switch-subgroup fuzz-tests-switch-no-subgroup)
+widths=(16 32 64)
+pids=()
+for width in "${widths[@]}"; do
+  OUT_ROOT="$tmp" FUZZER_BIN="$FUZZER_BIN" COUNT="$COUNT" SUBGROUP_WIDTH="$width" \
+    "$ROOT_DIR/tools/simt-step-fuzz/generate_suites.sh" > /dev/null &
+  pids+=("$!")
+done
+for pid in "${pids[@]}"; do
+  wait "$pid"
+done
 
 if [[ "$update" -eq 1 ]]; then
   {
     echo "# SHA-256 of the first $COUNT tests of each standard suite."
     echo "# Regenerate with tools/simt-step-fuzz/check_suites.sh --update."
-    for suite in "${suites[@]}"; do
-      echo "$(digest "$tmp/$suite")  $suite"
+    for width in "${widths[@]}"; do
+      for suite in fuzz-tests_uniform fuzz-tests-switch-subgroup fuzz-tests-switch-no-subgroup; do
+        echo "$(digest "$tmp/$suite-w$width")  $suite-w$width"
+      done
     done
   } > "$DIGESTS"
   echo "updated $DIGESTS"

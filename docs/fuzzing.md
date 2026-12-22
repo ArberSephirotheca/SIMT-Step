@@ -33,33 +33,34 @@ Outputs:
 
 ## Standard suites
 
-The MSL and GLSL multi-suite scripts read three suites from the repo root by
-default. The suites are not tracked in git. When you pull or check out a
-commit that removed them, git deletes your local copies too. Extract the exact
-files from history:
-
-```sh
-git archive e3a0aafff fuzz-tests_uniform fuzz-tests-switch-subgroup fuzz-tests-switch-no-subgroup | tar -x
-```
-
-Or generate them:
+Each test of the standard suites launches one complete warp: W threads for
+subgroup width W. Generate the three suites for the width of each device that
+you test. The suites are not tracked in git.
 
 ```sh
 cmake --build build -j --target simt-step-fuzz
-tools/simt-step-fuzz/generate_suites.sh
+SUBGROUP_WIDTH=32 tools/simt-step-fuzz/generate_suites.sh
 ```
 
 | Suite | Options |
 | --- | --- |
-| `fuzz-tests_uniform` | `--profile=aggressive --uniform-subgroup-only` |
-| `fuzz-tests-switch-subgroup` | `--profile=aggressive-switch` |
-| `fuzz-tests-switch-no-subgroup` | `--profile=aggressive` |
+| `fuzz-tests_uniform-w<W>` | `--profile=aggressive --uniform-subgroup-only` |
+| `fuzz-tests-switch-subgroup-w<W>` | `--profile=aggressive-switch` |
+| `fuzz-tests-switch-no-subgroup-w<W>` | `--profile=aggressive` |
 
-All three use 4 threads, subgroup width 8, 3 trials, schedule seed 1, and
-seeds 0-9999. Every seed in that range passes the oracle, so the script caps
+`SUBGROUP_WIDTH` is 32 by default. The limit is 64, because the interpreter
+that computes the expected values keeps the lanes of a warp in a 64-bit mask.
+To find the width of a device, read `minSubgroupSize` and `maxSubgroupSize`
+(Vulkan), `WaveLaneCountMin` and `WaveLaneCountMax` (DirectX),
+`threadExecutionWidth` (Metal), or `warpSize` (CUDA and HIP). A Vulkan or
+DirectX device can support more than one width: each power of two in its range.
+
+All suites use 3 trials, schedule seed 1, and seeds 0-9999. For the widths 16,
+32, and 64, every seed in that range passes the oracle, so the script caps
 `--max-attempts` at the test count: a rejected seed means the generator or the
-oracle changed. Each suite takes about 15 minutes. Seed 0 maps to seed 1 in
-the pattern generator, so `test_000` and `test_001` are the same program.
+oracle changed. On an Apple M1 with a Release build, a uniform suite takes 15 to
+25 minutes and each other suite 6 to 9 minutes. Seed 0 maps to seed 1 in the
+pattern generator, so `test_000` and `test_001` are the same program.
 
 The generator and the interpreter's random scheduler draw through
 `include/simt-step/core/PortableRandom.h` instead of a standard distribution,
@@ -67,17 +68,16 @@ whose output the C++ standard leaves to the library. The header reproduces
 libc++'s algorithms, which the suites were first generated with, so every
 platform generates the same suites. The `portable_random` CTest compares the
 draws with values from libc++, and `tools/simt-step-fuzz/check_suites.sh`
-regenerates the first 50 tests of each suite and compares them with
-`suites.sha256`; CI runs both on Linux.
+regenerates the first 50 tests of each suite for the widths 16, 32, and 64 and
+compares them with `suites.sha256`; CI runs both on Linux.
 
-`fuzz-tests_uniform` and `fuzz-tests-switch-subgroup` regenerate byte for byte
-the copies that were tracked up to commit `e3a0aafff`. The tracked
-`fuzz-tests-switch-no-subgroup` does not: it is the February 2026 `fuzz-tests`
-corpus, and no committed generator reproduces it from its manifest options.
-To get the exact files that earlier runs used, extract them from history:
+The suites that were tracked up to commit `e3a0aafff` have no width in their
+names. Their tests launch 4 threads with subgroup width 8, which is not a
+complete warp. To repeat a run that used them, extract the files from history
+and use the raiser of the same commit:
 
 ```sh
-git archive e3a0aafff fuzz-tests-switch-no-subgroup | tar -x
+git archive e3a0aafff fuzz-tests_uniform fuzz-tests-switch-subgroup fuzz-tests-switch-no-subgroup | tar -x
 ```
 
 ### Subgroup width on the device
@@ -366,8 +366,9 @@ To run MSL raise/compile/run across multiple fuzz suites and get combined pass/f
 tools/simt-step-test-raiser/run_msl_multi_suite.sh
 ```
 
-With no arguments, the script reads the [standard suites](#standard-suites);
-pass suite directories to override them.
+With no arguments, the script reads the [standard suites](#standard-suites) for
+the width in `SUBGROUP_WIDTH` (default 32); pass suite directories to override
+them.
 
 Outputs:
 - `msl-suite-runs/report.csv` with one row per test (`suite,test,status,stage,...`).

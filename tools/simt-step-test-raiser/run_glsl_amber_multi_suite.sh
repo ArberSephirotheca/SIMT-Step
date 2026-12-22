@@ -5,6 +5,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT_DIR"
 
 OUT_ROOT="${OUT_ROOT:-$ROOT_DIR/amber-suite-runs}"
+SUBGROUP_WIDTH="${SUBGROUP_WIDTH:-32}"
 
 if [[ -z "${RAISER_BIN:-}" ]]; then
   if [[ -x "$ROOT_DIR/build/tools/simt-step-test-raiser/simt-step-test-raiser" ]]; then
@@ -26,6 +27,7 @@ Generates GLSL Amber files from MLIR suites and writes:
 Environment:
   OUT_ROOT        Root output directory (default: <repo>/amber-suite-runs)
   RAISER_BIN      Path to simt-step-test-raiser (auto-detected from build/ or build-mac/)
+  SUBGROUP_WIDTH  Selects the standard suites if no suite_dir is given (default: 32)
 EOF
 }
 
@@ -44,9 +46,9 @@ if [[ "$#" -gt 0 ]]; then
   SUITES=("$@")
 else
   SUITES=(
-    "$ROOT_DIR/fuzz-tests_uniform"
-    "$ROOT_DIR/fuzz-tests-switch-no-subgroup"
-    "$ROOT_DIR/fuzz-tests-switch-subgroup"
+    "$ROOT_DIR/fuzz-tests_uniform-w$SUBGROUP_WIDTH"
+    "$ROOT_DIR/fuzz-tests-switch-no-subgroup-w$SUBGROUP_WIDTH"
+    "$ROOT_DIR/fuzz-tests-switch-subgroup-w$SUBGROUP_WIDTH"
   )
 fi
 

@@ -6,6 +6,7 @@ cd "$ROOT_DIR"
 
 RUN_BATCH="${RUN_BATCH:-$ROOT_DIR/tools/simt-step-test-raiser/run_msl_batch.sh}"
 OUT_ROOT="${OUT_ROOT:-$ROOT_DIR/msl-suite-runs}"
+SUBGROUP_WIDTH="${SUBGROUP_WIDTH:-32}"
 
 if [[ -z "${RAISER_BIN:-}" ]]; then
   if [[ -x "$ROOT_DIR/build/tools/simt-step-test-raiser/simt-step-test-raiser" ]]; then
@@ -30,6 +31,7 @@ Runs run_msl_batch.sh for each suite and writes:
 Environment:
   OUT_ROOT        Root output directory (default: <repo>/msl-suite-runs)
   RUN_BATCH       Path to run_msl_batch.sh
+  SUBGROUP_WIDTH  Selects the standard suites if no suite_dir is given (default: 32)
   RAISER_BIN      Passed through to run_msl_batch.sh (auto-detected from build/ or build-mac/)
 EOF
 }
@@ -49,9 +51,9 @@ if [[ "$#" -gt 0 ]]; then
   SUITES=("$@")
 else
   SUITES=(
-    "$ROOT_DIR/fuzz-tests_uniform"
-    "$ROOT_DIR/fuzz-tests-switch-no-subgroup"
-    "$ROOT_DIR/fuzz-tests-switch-subgroup"
+    "$ROOT_DIR/fuzz-tests_uniform-w$SUBGROUP_WIDTH"
+    "$ROOT_DIR/fuzz-tests-switch-no-subgroup-w$SUBGROUP_WIDTH"
+    "$ROOT_DIR/fuzz-tests-switch-subgroup-w$SUBGROUP_WIDTH"
   )
 fi
 
