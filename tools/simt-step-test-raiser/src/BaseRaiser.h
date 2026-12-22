@@ -229,4 +229,10 @@ namespace simt::test_raiser {
     */
     LogicalResult getMainInfo(Operation* op, int64_t& ntx, int64_t& nty, int64_t& ntz, std::vector<int64_t>& bufferIndex);
 
+    /*
+    Gets the subgroup width that the main function was written for. A missing
+    attribute is an error, because another width changes the expected values.
+    */
+    LogicalResult getSubgroupWidth(Operation* op, int& width);
+
 }

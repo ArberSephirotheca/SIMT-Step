@@ -660,6 +660,19 @@ LogicalResult getMainInfo(Operation* op, int64_t& ntx, int64_t& nty, int64_t& nt
     return failure();
 }
 
+LogicalResult getSubgroupWidth(Operation* op, int& width){
+    auto mod = dyn_cast<ModuleOp>(op);
+    auto func = mod ? mod.lookupSymbol<func::FuncOp>("main") : func::FuncOp();
+    if (!func) return op->emitError("module has no @main");
+    auto attr = func->getAttrOfType<IntegerAttr>("simt.subgroup_width");
+    if (!attr) return func.emitError("@main has no integer simt.subgroup_width attribute");
+    // The interpreter that computes the expected values uses 64-bit lane masks.
+    if (attr.getInt() < 1 || attr.getInt() > 64)
+        return func.emitError("simt.subgroup_width must be in 1..64, got ") << attr.getInt();
+    width = attr.getInt();
+    return success();
+}
+
 static std::vector<simt::dialect::ResourceType>
 getMainResourceTypes(Operation *op) {
     std::vector<simt::dialect::ResourceType> result;
@@ -748,7 +761,11 @@ LogicalResult emitAmberHarness(
     }
     if (!props.noF64) b.os << "DEVICE_FEATURE shaderFloat64\n";
     if (!props.noI64) b.os << "DEVICE_FEATURE shaderInt64\n";
+    // Vulkan allows a request for full subgroups only if the local size in x is
+    // a multiple of the subgroup size.
+    const bool fullSubgroups = !props.noSizeControl && ntx % props.subgroupWidth == 0;
     if (!props.noSizeControl) b.os << "DEVICE_FEATURE SubgroupSizeControl.subgroupSizeControl\n";
+    if (fullSubgroups) b.os << "DEVICE_FEATURE SubgroupSizeControl.computeFullSubgroups\n";
     b.os << "SET ENGINE_DATA fence_timeout_ms 10000\n"
             "SHADER compute compute_shader " << lang << " TARGET_ENV vulkan1.1\n";
     
@@ -802,6 +819,7 @@ LogicalResult emitAmberHarness(
     if (!props.noSizeControl){
         b.os << "SUBGROUP compute_shader\n";
         b.os.indent() << "REQUIRED_SIZE " << props.subgroupWidth << "\n";
+        if (fullSubgroups) b.os << "FULLY_POPULATED on\n";
         b.os.unindent() << "END\n";
     }
 

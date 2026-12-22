@@ -40,6 +40,7 @@ using BaseRaiser::BaseRaiser;
 std::map<std::string, std::vector<int>> funcBufferMaps;
 
 int subgroupSize;
+bool requireWaveSize;
 
 template <typename T>
 void emitCommaSep(std::vector<T> buf){
@@ -53,6 +54,8 @@ LogicalResult emitHarness(Operation* op, HarnessProps props) override {
     std::vector<int64_t> bufferIndicies;
     if (failed(getMainInfo(op, ntx, nty, ntz, bufferIndicies))) return failure();
     subgroupSize = props.subgroupWidth;
+    // Amber requests the size for the pipeline instead.
+    requireWaveSize = !useAmber && !props.noSizeControl;
     if (useAmber){
         if (!props.noWrapper){
             os << "import subprocess\nimport os\n";
@@ -163,6 +166,7 @@ LogicalResult emitHarness(Operation* op, HarnessProps props) override {
 
 private:
 LogicalResult emitMainFuncTop(func::FuncOp& f) override {
+    if (requireWaveSize) os << "[WaveSize(" << subgroupSize << ")]\n";
     os << "[numthreads(" << ntx << "," << nty << "," << ntz << ")]\n";
     os << "void main(" HLSL_INIT_ARGS ")";
     return success();

@@ -30,7 +30,6 @@ Runs run_msl_batch.sh for each suite and writes:
 Environment:
   OUT_ROOT        Root output directory (default: <repo>/msl-suite-runs)
   RUN_BATCH       Path to run_msl_batch.sh
-  SUBGROUP_WIDTH  Passed through to run_msl_batch.sh
   RAISER_BIN      Passed through to run_msl_batch.sh (auto-detected from build/ or build-mac/)
 EOF
 }

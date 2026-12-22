@@ -5,7 +5,6 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT_DIR"
 
 OUT_ROOT="${OUT_ROOT:-$ROOT_DIR/amber-suite-runs}"
-SUBGROUP_WIDTH="${SUBGROUP_WIDTH:-32}"
 
 if [[ -z "${RAISER_BIN:-}" ]]; then
   if [[ -x "$ROOT_DIR/build/tools/simt-step-test-raiser/simt-step-test-raiser" ]]; then
@@ -27,7 +26,6 @@ Generates GLSL Amber files from MLIR suites and writes:
 Environment:
   OUT_ROOT        Root output directory (default: <repo>/amber-suite-runs)
   RAISER_BIN      Path to simt-step-test-raiser (auto-detected from build/ or build-mac/)
-  SUBGROUP_WIDTH  Subgroup width passed to the raiser (default: 32)
 EOF
 }
 
@@ -114,7 +112,6 @@ for suite_dir in "${SUITES[@]}"; do
       "$mlir"
       --mlir-to-glsl-amber
       --no-f64
-      "--subgroup-width=$SUBGROUP_WIDTH"
       -o "$amber"
     )
     if [[ -f "$yaml" ]]; then

@@ -5,7 +5,6 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT_DIR"
 
 INPUT_GLOB="${1:-fuzz-tests/*.mlir}"
-SUBGROUP_WIDTH="${SUBGROUP_WIDTH:-32}"
 RAISER_BIN="${RAISER_BIN:-build/tools/simt-step-test-raiser/simt-step-test-raiser}"
 
 OUT_TESTS="${OUT_TESTS:-$ROOT_DIR/cuda-tests}"
@@ -72,7 +71,6 @@ for mlir in "${MLIR_FILES[@]}"; do
     --mlir-to-cuda
     --no-wrapper
     --no-f64
-    "--subgroup-width=$SUBGROUP_WIDTH"
     -o "$cu"
   )
   if [[ -f "$yaml" ]]; then

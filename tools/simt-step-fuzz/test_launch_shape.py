@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Check that the tools reject a launch that does not fit a lane mask."""
+"""Check that the tools use the thread count and subgroup width of a test."""
 
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -28,6 +29,18 @@ PROGRAM = """module {
 }
 """
 
+# How each harness makes sure that the device uses width W.
+WIDTH_REQUEST = {
+    "glsl-amber": "REQUIRED_SIZE {W}\n",
+    "hlsl-amber": "REQUIRED_SIZE {W}\n",
+    "hlsl-directx": "[WaveSize({W})]\n[numthreads(",
+    "msl": "if ([pipeline threadExecutionWidth] != {W}) {{\n",
+    "cuda": "if (deviceWarpSize != {W}){{\n",
+    "hip": "if (deviceWarpSize != {W}){{\n",
+}
+FULL_SUBGROUPS = ("SubgroupSizeControl.computeFullSubgroups\n",
+                  "FULLY_POPULATED on\n")
+
 
 def run(*args):
     return subprocess.run([str(a) for a in args], text=True, capture_output=True,
@@ -44,6 +57,57 @@ class LaunchShape(unittest.TestCase):
                             "    fill: 0\n    entries: []\n")
             return run(RAISER, source, f"--mlir-to-{target}",
                        f"--buffer-init-yaml={yaml}", *options)
+
+    def test_raiser_uses_width_of_test(self):
+        for target, request in WIDTH_REQUEST.items():
+            for width in (16, 32, 64):
+                with self.subTest(target=target, width=width):
+                    result = self.raise_program(
+                        target, f"simt.num_threads = [{width}, 1, 1], "
+                                f"simt.subgroup_width = {width} : i64", size=width)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn(request.format(W=width), result.stdout)
+                    if target.endswith("-amber"):
+                        self.assertIn("BUFFER expected0 DATA_TYPE int32 DATA\n  "
+                                      + f"{width} " * width + "\n", result.stdout)
+                        for text in FULL_SUBGROUPS:
+                            self.assertIn(text, result.stdout)
+
+    def test_expected_values_follow_width(self):
+        # 8 threads in warps of 4, and 8 threads in one incomplete warp of 32.
+        for width, count in ((4, 4), (32, 8)):
+            result = self.raise_program(
+                "glsl-amber", "simt.num_threads = [8, 1, 1], "
+                              f"simt.subgroup_width = {width} : i64", size=8)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("BUFFER expected0 DATA_TYPE int32 DATA\n  "
+                          + f"{count} " * 8 + "\n", result.stdout)
+            # Vulkan forbids the request for full subgroups in the second case.
+            for text in FULL_SUBGROUPS:
+                (self.assertIn if width == 4 else self.assertNotIn)(text, result.stdout)
+
+    def test_no_size_control(self):
+        for target in ("glsl-amber", "hlsl-amber", "hlsl-directx"):
+            result = self.raise_program(
+                target, "simt.num_threads = [32, 1, 1], simt.subgroup_width = 32 : i64",
+                "--no-sizecontrol")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIsNone(re.search("SubgroupSizeControl|SUBGROUP|WaveSize",
+                                        result.stdout), result.stdout)
+
+    def test_raiser_rejects_bad_width(self):
+        cases = {
+            "": "@main has no integer simt.subgroup_width attribute",
+            ", simt.subgroup_width = 0 : i64": "must be in 1..64, got 0",
+            ", simt.subgroup_width = 128 : i64": "must be in 1..64, got 128",
+        }
+        for attribute, message in cases.items():
+            for options in ((), ("--no-interpreter",)):
+                with self.subTest(attribute=attribute, options=options):
+                    result = self.raise_program(
+                        "glsl-amber", "simt.num_threads = [32, 1, 1]" + attribute, *options)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(message, result.stderr)
 
     def test_raiser_rejects_too_many_threads(self):
         result = self.raise_program(

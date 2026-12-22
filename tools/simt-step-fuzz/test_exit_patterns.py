@@ -76,8 +76,7 @@ class ExitPatterns(unittest.TestCase):
                         output = directory / f"{pattern}.{backend}"
                         mode = backend + "-amber" if backend in ("hlsl", "glsl") else backend
                         run(RAISER, f"--mlir-to-{mode}", "--no-wrapper",
-                            "--subgroup-width=32", f"--buffer-init-yaml={yaml}",
-                            source, "-o", output)
+                            f"--buffer-init-yaml={yaml}", source, "-o", output)
                         self.assertTrue(output.stat().st_size)
 
     def test_legacy_emitters(self):

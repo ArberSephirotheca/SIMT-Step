@@ -80,6 +80,23 @@ To get the exact files that earlier runs used, extract them from history:
 git archive e3a0aafff fuzz-tests-switch-no-subgroup | tar -x
 ```
 
+### Subgroup width on the device
+
+`simt-step-test-raiser` reads the width W from the `simt.subgroup_width`
+attribute of `@main`. A module without the attribute is an error. Each harness
+makes sure that the device uses W, so a device with another width reports an
+error instead of a wrong result:
+
+| Target | Method |
+| --- | --- |
+| `glsl-amber`, `hlsl-amber` | `REQUIRED_SIZE W`; also `FULLY_POPULATED on` if the thread count in x is a multiple of W |
+| `hlsl-directx` | `[WaveSize(W)]` on the shader |
+| `msl` | compares `threadExecutionWidth` with W before the launch |
+| `cuda`, `hip` | compares the warp size of device 0 with W before the launch |
+
+`--no-sizecontrol` removes the Vulkan and DirectX requests, for a device that
+does not support them. Then nothing checks the width.
+
 ## Conditional exits and loop-header collectives
 
 The original `--break-continue-rate` chooses an unconditional loop-body

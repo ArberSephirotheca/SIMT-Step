@@ -1,5 +1,5 @@
 module {
-  func.func @main(%arg0: i32, %arg1: !simt_step.resource<Global, i32>) attributes {simt.num_threads = array<i64: 1, 1, 1>} {
+  func.func @main(%arg0: i32, %arg1: !simt_step.resource<Global, i32>) attributes {simt.num_threads = array<i64: 1, 1, 1>, simt.subgroup_width = 32 : i64} {
     %0 = "simt_step.dispatch_thread_id"() : () -> i32
     %c0_i32 = arith.constant 0 : i32
     %c8_i32 = arith.constant 8 : i32

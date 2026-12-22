@@ -1,5 +1,5 @@
 module {
-  func.func @main(%arg0: vector<3xi32>) attributes {simt.num_threads = array<i64: 4, 1, 1>} {
+  func.func @main(%arg0: vector<3xi32>) attributes {simt.num_threads = array<i64: 4, 1, 1>, simt.subgroup_width = 32 : i64} {
     %0 = "simt_step.dispatch_thread_id"() : () -> vector<3xi32>
     %c0_i32 = arith.constant 0 : i32
     %c0_i32_0 = arith.constant 0 : i32

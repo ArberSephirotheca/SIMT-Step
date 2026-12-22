@@ -14,6 +14,6 @@
     %10 = "arith.constant"() <{value = 0 : i32}> : () -> i32
     %11 = "arith.cmpi"(%9, %10) <{predicate = 0 : i64}> : (i32, i32) -> i1
     func.return
-  }) {simt.num_threads = array<i64: 2, 3, 4>} : () -> ()
+  }) {simt.num_threads = array<i64: 2, 3, 4>, simt.subgroup_width = 32 : i64} : () -> ()
 }) : () -> ()
 

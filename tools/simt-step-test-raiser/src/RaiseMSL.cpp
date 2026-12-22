@@ -57,7 +57,7 @@ class MslRaiser : public BaseRaiser {
 public:
   using BaseRaiser::BaseRaiser;
 
-  unsigned subgroupWidth = 32;
+  unsigned subgroupWidth = 0;
   bool inMainFunction = false;
   bool hasWmma = false;
 
@@ -66,7 +66,7 @@ public:
     if (failed(getMainInfo(op, ntx, nty, ntz, bufferIndices)))
       return failure();
 
-    subgroupWidth = std::max(1, props.subgroupWidth);
+    subgroupWidth = props.subgroupWidth;
     hasWmma = hasWmmaOps(op);
     if (props.noWrapper)
       return emitObjectiveCHarness(op, props, bufferIndices);
@@ -502,6 +502,12 @@ static inline bool simtBufferEqual(__fp16 actual, __fp16 expected) {
                    "UTF8String] : \"unknown\";\n";
     os << "fprintf(stderr, \"newComputePipelineStateWithFunction failed: "
           "%s\\n\", msg);\n";
+    os << "return 1;\n";
+    os.unindent() << "}\n";
+    os << "if ([pipeline threadExecutionWidth] != " << subgroupWidth << ") {\n";
+    os.indent() << "fprintf(stderr, \"This test needs SIMD-group width "
+                << subgroupWidth << ", but the pipeline has width %lu\\n\", "
+                << "(unsigned long)[pipeline threadExecutionWidth]);\n";
     os << "return 1;\n";
     os.unindent() << "}\n";
     os << "id<MTLCommandQueue> queue = [device newCommandQueue];\n";

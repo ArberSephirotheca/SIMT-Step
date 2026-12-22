@@ -1,4 +1,4 @@
-func.func @main() attributes {simt.num_threads = array<i64: 1, 2, 3>} {
+func.func @main() attributes {simt.num_threads = array<i64: 1, 2, 3>, simt.subgroup_width = 32 : i64} {
     %1 = arith.constant 1.1 : f64
     %2 = arith.constant 2.2 : f64
     %31 = arith.addf %1, %2 : f64

@@ -47,8 +47,8 @@ llvm::LogicalResult getExpectedBuffer(
     Operation* op, 
     std::vector<std::vector<int64_t>>& expectedBuffer, 
     std::vector<std::vector<int64_t>>& inputBuffer, 
-    std::string path = "",
-    unsigned subgroupWidth = 32){ // TODO: Find subgroup width of machine
+    std::string path,
+    unsigned subgroupWidth){
     expectedBuffer.clear();
 
     DialectRegistry registry;
@@ -139,13 +139,14 @@ llvm::LogicalResult getExpectedBuffer(
 auto makeTranslateFunction(
     LogicalResult func(Operation*, raw_ostream&, simt::test_raiser::HarnessProps),
     llvm::cl::opt<std::string>& bufferInitYaml,
-    llvm::cl::opt<int>& subgroupWidth,
     llvm::cl::opt<bool>& noFloat64,
     llvm::cl::opt<bool>& noInterpreter,
     llvm::cl::opt<bool>& noWrapper,
     llvm::cl::opt<bool>& noInt64,
     llvm::cl::opt<bool>& noSizeControl){
     return [&, func](Operation *op, raw_ostream &output) {
+                int subgroupWidth;
+                if (failed(simt::test_raiser::getSubgroupWidth(op, subgroupWidth))) return failure();
                 std::vector<std::vector<int64_t>> expbuf = {};
                 std::vector<std::vector<int64_t>> inbuf = {};
                 if (!noInterpreter){
@@ -172,12 +173,6 @@ int main(int argc, char** argv){
           "Path to YAML file with buffer initalization information. If not provided, buffer will start with default intialization."),
       llvm::cl::init(""));
     
-    llvm::cl::opt<int> subgroupWidth(
-        "subgroup-width",
-        llvm::cl::desc("Width of subgroup"),
-        llvm::cl::init(32)
-    );
-
     llvm::cl::opt<bool> noFloat64(
         "no-f64",
         llvm::cl::desc(
@@ -220,7 +215,7 @@ int main(int argc, char** argv){
         "mlir-to-glsl-amber", "translate mlir to GLSL with Amber harness",
         makeTranslateFunction(
             simt::test_raiser::emitRaisedGLSL, 
-            bufferInitYaml, subgroupWidth, noFloat64, noInterpreter, noWrapper, noInt64, noSizeControl),
+            bufferInitYaml, noFloat64, noInterpreter, noWrapper, noInt64, noSizeControl),
         insertSimtDialects
     );
 
@@ -228,7 +223,7 @@ int main(int argc, char** argv){
         "mlir-to-cuda", "translate mlir to CUDA with a CUDA test harness",
         makeTranslateFunction(
             simt::test_raiser::emitRaisedCUDA, 
-            bufferInitYaml, subgroupWidth, noFloat64, noInterpreter, noWrapper, noInt64, noSizeControl),
+            bufferInitYaml, noFloat64, noInterpreter, noWrapper, noInt64, noSizeControl),
         insertSimtDialects
     );
 
@@ -236,7 +231,7 @@ int main(int argc, char** argv){
         "mlir-to-hip", "translate mlir to HIP with a HIP test harness",
         makeTranslateFunction(
             simt::test_raiser::emitRaisedHIP, 
-            bufferInitYaml, subgroupWidth, noFloat64, noInterpreter, noWrapper, noInt64, noSizeControl),
+            bufferInitYaml, noFloat64, noInterpreter, noWrapper, noInt64, noSizeControl),
         insertSimtDialects
     );
 
@@ -244,7 +239,7 @@ int main(int argc, char** argv){
         "mlir-to-hlsl-amber", "translate mlir to HLSL with a Amber test harness",
         makeTranslateFunction(
             simt::test_raiser::emitRaisedHLSLAmber, 
-            bufferInitYaml, subgroupWidth, noFloat64, noInterpreter, noWrapper, noInt64, noSizeControl),
+            bufferInitYaml, noFloat64, noInterpreter, noWrapper, noInt64, noSizeControl),
         insertSimtDialects
     );
 
@@ -252,7 +247,7 @@ int main(int argc, char** argv){
         "mlir-to-hlsl-directx", "translate mlir to HLSL with a DirectX C++ test harness",
         makeTranslateFunction(
             simt::test_raiser::emitRaisedHLSL, 
-            bufferInitYaml, subgroupWidth, noFloat64, noInterpreter, noWrapper, noInt64, noSizeControl),
+            bufferInitYaml, noFloat64, noInterpreter, noWrapper, noInt64, noSizeControl),
         insertSimtDialects
     );
 
@@ -260,7 +255,7 @@ int main(int argc, char** argv){
         "mlir-to-msl", "translate mlir to MSL with a Python-wrapped Metal test harness (or Objective-C++ harness with --no-wrapper)",
         makeTranslateFunction(
             simt::test_raiser::emitRaisedMSL,
-            bufferInitYaml, subgroupWidth, noFloat64, noInterpreter, noWrapper, noInt64, noSizeControl),
+            bufferInitYaml, noFloat64, noInterpreter, noWrapper, noInt64, noSizeControl),
         insertSimtDialects
     );
 

@@ -53,7 +53,7 @@ class CudaHipRaiser : public BaseRaiser {
 
 public:
 
-unsigned subgroupWidth = 32;
+unsigned subgroupWidth = 0;
 
 using BaseRaiser::BaseRaiser;
 
@@ -110,6 +110,18 @@ LogicalResult emitHarness(Operation *op, HarnessProps props) override {
 
     os << "int main(){\n";
     os.indent();
+
+    os << "int deviceWarpSize = 0;\n";
+    os << runtime << "DeviceGetAttribute(&deviceWarpSize, "
+       << (RT == RaiserType::CUDA ? "cudaDevAttrWarpSize" : "hipDeviceAttributeWarpSize")
+       << ", 0);\n";
+    os << "if (deviceWarpSize != " << subgroupWidth << "){\n";
+    os.indent();
+    os << "fprintf(stderr, \"This test needs warp size " << subgroupWidth
+       << ", but the device has warp size %d\\n\", deviceWarpSize);\n";
+    os << "return 1;\n";
+    os.unindent();
+    os << "}\n";
 
     for (auto [i, info] : llvm::enumerate(resourceInfos)) {
         if (info.type.getMemorySpace() != simt::dialect::MemorySpace::Global)
@@ -606,7 +618,8 @@ LogicalResult printOp(WaveCountBitsOp& op) override {
     if (RT == CUDA){
         os << "__popc(__ballot_sync(__activemask(), " << getValueName(op.getOperand()) << "))";
     } else {
-        os << "__popc(__ballot(" << getValueName(op.getOperand()) << "))";
+        // __ballot returns 64 bits, one for each lane of a 64-wide warp.
+        os << "__popcll(__ballot(" << getValueName(op.getOperand()) << "))";
     }
     return success();
 }

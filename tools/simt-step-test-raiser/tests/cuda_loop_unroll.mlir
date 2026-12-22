@@ -1,4 +1,4 @@
-func.func @main(%outmem: !simt_step.resource<Global, i32>) attributes {simt.num_threads = array<i64: 8, 1, 1>} {
+func.func @main(%outmem: !simt_step.resource<Global, i32>) attributes {simt.num_threads = array<i64: 8, 1, 1>, simt.subgroup_width = 32 : i64} {
 
     %c0 = arith.constant 0 : i32
     %c1 = arith.constant 1 : i32
