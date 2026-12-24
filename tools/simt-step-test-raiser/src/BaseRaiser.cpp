@@ -40,7 +40,7 @@ using namespace mlir;
 
 namespace simt::test_raiser {
 
-BaseRaiser::BaseRaiser(raw_ostream& o): scopeHandler(), os(o) {}
+BaseRaiser::BaseRaiser(raw_ostream& o): scopeHandler(), sink(o), os(sink) {}
 BaseRaiser::~BaseRaiser(){}
 
 int BaseRaiser::addValueNumber(Value v){
@@ -105,9 +105,8 @@ LogicalResult BaseRaiser::emitShaderPrologue(Operation* op){
 
 
 LogicalResult BaseRaiser::emitValueDefine(Value v){
-    std::string vname = addValueName(v);
-    if (failed(emitType(v.getType()))) return failure();
-    os << " " << vname << " = ";
+    variables.push_back(v);
+    os << addValueName(v) << " = ";
     return success();
 }
 
@@ -202,6 +201,25 @@ LogicalResult BaseRaiser::emitOp(mlir::Operation* op){
     return success();
 }
 
+LogicalResult BaseRaiser::emitFunctionBody(Region& region){
+    variables.clear();
+    std::string body;
+    raw_string_ostream stream(body);
+    raw_ostream *output = sink.target;
+    sink.target = &stream;
+    LogicalResult result = emitRegion(region);
+    sink.target = output;
+    if (failed(result)) return failure();
+
+    for (Value v : variables){
+        if (failed(emitType(v.getType()))) return failure();
+        os << " " << getValueName(v) << ";\n";
+    }
+    // The body has its indentation already.
+    *output << body;
+    return success();
+}
+
 LogicalResult BaseRaiser::emitRegion(Region& region){
     for (auto &subop : region.front()){
         if (failed(emitOp(&subop))) {
@@ -251,7 +269,7 @@ LogicalResult BaseRaiser::printOp(func::FuncOp& op){
     }
     os << "{\n";
     os.indent();
-    if (failed(emitRegion(op.getRegion()))) return failure();
+    if (failed(emitFunctionBody(op.getRegion()))) return failure();
     os.unindent();
     os << "}\n\n";
     return success();
@@ -604,8 +622,8 @@ LogicalResult BaseRaiser::ScopeHandler::Scope::emitGroupSet(BaseRaiser& b, std::
 
 LogicalResult BaseRaiser::ScopeHandler::Scope::emitGroupDeclare(BaseRaiser& b, std::vector<Value> values){
     for (auto v : values){
-        if (failed(b.emitType(v.getType()))) return failure();
-        b.os << " " << b.addValueName(v) << ";\n";
+        b.variables.push_back(v);
+        b.addValueName(v);
     }
     return success();
 }

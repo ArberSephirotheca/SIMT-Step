@@ -91,8 +91,21 @@ namespace simt::test_raiser {
             ScopeHandler scopeHandler;
 
 
+            // Forwards to `target`, so that a function body can be held back until the
+            // declarations of its variables are known.
+            class RedirectableStream : public raw_ostream {
+                public:
+                    explicit RedirectableStream(raw_ostream &o) : raw_ostream(true), target(&o) {}
+                    raw_ostream *target;
+                private:
+                    void write_impl(const char *ptr, size_t size) override { target->write(ptr, size); }
+                    uint64_t current_pos() const override { return target->tell(); }
+            };
+            RedirectableStream sink;
             raw_indented_ostream os;
             llvm::DenseMap<Value, int> value_map;
+            // Variables of the current function, in the order of their first use.
+            std::vector<Value> variables;
             int value_counter = 0;
 
             std::vector<size_t> buffer_sizes;
@@ -141,14 +154,15 @@ namespace simt::test_raiser {
             virtual LogicalResult emitConst(Type t, APFloat v);
 
             /*
-            Helper function that emits the RHS of the variable declaration
-            for the given value, in the form `type v{value number} =`
+            Helper function that adds a variable for the given value and emits the
+            start of its assignment, in the form `v{value number} =`. The function
+            declares the variable, see emitFunctionBody.
             */
             LogicalResult emitValueDefine(Value v);
 
             /*
             Helper function that emits a full binary operator statement in the form,
-            `type v{out #} = v{left #} {op} v{right #}`
+            `v{out #} = v{left #} {op} v{right #}`
             */
             LogicalResult emitBinop(Value output, Value left, Value right, std::string op);
 
@@ -163,6 +177,11 @@ namespace simt::test_raiser {
             semicolons for statements that require it.
             */
             LogicalResult emitOp(Operation* op);
+
+            // Emits the body of a function, with the declarations of all variables first.
+            // A declaration inside a loop body changes how Metal groups the threads that
+            // leave the loop (docs/fuzzing.md), and would hide those results.
+            LogicalResult emitFunctionBody(Region& region);
 
             // Emits all instruction in a region, and adds the arguments as values
             LogicalResult emitRegion(Region& region);

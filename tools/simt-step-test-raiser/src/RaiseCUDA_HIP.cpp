@@ -592,7 +592,7 @@ static inline bool simtBufferEqual(half actual, half expected) {
         os.indent();
         if (failed(emitMainSharedSetup(op)))
             return failure();
-        if (failed(emitRegion(op.getRegion())))
+        if (failed(emitFunctionBody(op.getRegion())))
             return failure();
         os.unindent();
         os << "}\n\n";

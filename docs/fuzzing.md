@@ -135,6 +135,16 @@ error instead of a wrong result:
 `--no-sizecontrol` removes the Vulkan and DirectX requests, for a device that
 does not support them. Then nothing checks the width.
 
+### Variables in the raised tests
+
+`simt-step-test-raiser` declares all variables at the start of a function. On an
+Apple M1 with macOS 26.5.2, the place of a declaration changes the result of a
+Metal test. If the loop body declares a variable before the exit, the count in the
+exit path has the correct value. If the variable is declared outside the loop,
+threads that leave in different iterations are counted together: 32 instead of 8.
+Earlier versions of the raiser declared each variable at its first use, which hid
+these results.
+
 ## Conditional exits and loop-header collectives
 
 The original `--break-continue-rate` chooses an unconditional loop-body

@@ -788,7 +788,7 @@ static inline bool simtBufferEqual(__fp16 actual, __fp16 expected) {
     os << ")";
     os << "{\n";
     os.indent();
-    if (failed(emitRegion(op.getRegion()))) {
+    if (failed(emitFunctionBody(op.getRegion()))) {
       inMainFunction = prevInMain;
       return failure();
     }

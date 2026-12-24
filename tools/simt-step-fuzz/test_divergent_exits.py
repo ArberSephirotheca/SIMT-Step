@@ -16,6 +16,7 @@ from validate_uniform_subgroup import validate_uniform_subgroup_placement
 ROOT = Path(__file__).resolve().parents[2]
 BUILD = Path(os.environ.get("SIMT_FUZZ_BUILD_DIR", ROOT / "build"))
 FUZZ = BUILD / "tools/simt-step-fuzz/simt-step-fuzz"
+RAISER = BUILD / "tools/simt-step-test-raiser/simt-step-test-raiser"
 SUITES = {
     "fuzz-tests_uniform": ["--no-subgroup-in-switch", "--uniform-subgroup-only"],
     "fuzz-tests-switch-no-subgroup": ["--no-subgroup-in-switch"],
@@ -110,6 +111,28 @@ class DivergentExits(unittest.TestCase):
             result = run(FUZZ, f"--divergent-exit-rate={rate}", ok=False)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("--divergent-exit-rate must be in [0,1]", result.stderr)
+
+    def test_raisers_declare_variables_outside_loops(self):
+        """A declaration in a loop body can hide how a compiler groups the exits."""
+        module, yaml, _ = self.generate("fuzz-tests-switch-subgroup", 1, 32, 1)
+        source, init = self.directory / "test.mlir", self.directory / "test.yaml"
+        source.write_text(module)
+        for target in ("cuda", "hip", "msl", "hlsl-amber", "glsl-amber"):
+            with self.subTest(target=target):
+                text = run(RAISER, f"--mlir-to-{target}", "--no-wrapper",
+                           f"--buffer-init-yaml={init}", source).stdout
+                loops = 0
+                lines = text.splitlines()
+                for start, line in enumerate(lines):
+                    if line.strip() != "while (true) {":
+                        continue
+                    loops += 1
+                    close = line[:len(line) - len(line.lstrip())] + "}"
+                    body = lines[start + 1:lines.index(close, start)]
+                    declared = [l for l in body if re.match(r"\s*\w+ v\d+\b", l)
+                                and not l.split()[0] == "return"]
+                    self.assertEqual(declared, [])
+                self.assertGreater(loops, 0)
 
 
 if __name__ == "__main__":

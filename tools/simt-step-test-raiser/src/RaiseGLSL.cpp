@@ -274,7 +274,7 @@ LogicalResult printOp(func::FuncOp &op) override {
     }
     os << "{\n";
     os.indent();
-    if (failed(emitRegion(op.getRegion()))) return failure();
+    if (failed(emitFunctionBody(op.getRegion()))) return failure();
     os.unindent();
     os << "}\n\n";
     return success();
