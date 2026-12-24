@@ -134,6 +134,27 @@ class DivergentExits(unittest.TestCase):
                     self.assertEqual(declared, [])
                 self.assertGreater(loops, 0)
 
+    def test_maximal_reconvergence_mode(self):
+        module, _, _ = self.generate("fuzz-tests-switch-no-subgroup", 1, 32, 1)
+        source, init = self.directory / "test.mlir", self.directory / "test.yaml"
+        source.write_text(module)
+        added = {
+            "DEVICE_EXTENSION VK_KHR_shader_maximal_reconvergence",
+            "DEVICE_FEATURE ShaderMaximalReconvergenceFeaturesKHR.shaderMaximalReconvergence",
+            "#extension GL_EXT_maximal_reconvergence   : require",
+            "void main() [[maximally_reconverges]] {",
+        }
+        command = (RAISER, "--no-wrapper", f"--buffer-init-yaml={init}", source)
+        plain = run(*command, "--mlir-to-glsl-amber").stdout.splitlines()
+        maximal = run(*command, "--mlir-to-glsl-amber", "--maximal-reconvergence").stdout.splitlines()
+        self.assertEqual(set(maximal) - set(plain), added)
+        self.assertEqual(set(plain) - set(maximal), {"void main(){"})
+        for target in ("cuda", "hip", "msl", "hlsl-amber"):
+            with self.subTest(target=target):
+                result = run(*command, f"--mlir-to-{target}", "--maximal-reconvergence", ok=False)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("--maximal-reconvergence needs --mlir-to-glsl-amber", result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

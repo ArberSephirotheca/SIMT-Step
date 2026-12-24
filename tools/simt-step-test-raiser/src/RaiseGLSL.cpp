@@ -23,8 +23,10 @@ using BaseRaiser::BaseRaiser;
 
 std::map<std::string, std::vector<int>> funcBufferMaps;
 bool hasWmma = false;
+bool maximalReconvergence = false;
 
 LogicalResult emitHarness(Operation* op, HarnessProps props) override {
+    maximalReconvergence = props.maximalReconvergence;
     hasWmma = false;
     op->walk([&](Operation *nested) {
         if (isa<WmmaFillOp, WmmaPoisonOp, WmmaLoadMatrixOp, WmmaMmaOp,
@@ -112,6 +114,7 @@ StringRef wmmaLayoutName(simt::dialect::WmmaLayout layout) const {
 
 LogicalResult emitMainFuncTop(func::FuncOp& f) override {
     os << "void main()";
+    if (maximalReconvergence) os << " [[maximally_reconverges]] ";
     return success();
 }
 
@@ -187,6 +190,7 @@ LogicalResult emitShaderPrologue(Operation* op) override {
               "#extension GL_KHR_memory_scope_semantics  : enable\n"
               "#extension GL_ARB_gpu_shader_int64        : enable\n";
     }
+    if (maximalReconvergence) os << "#extension GL_EXT_maximal_reconvergence   : require\n";
     os << "layout(local_size_x = " << std::to_string(ntx)
        << ", local_size_y = " << std::to_string(nty)
        << ", local_size_z = " << std::to_string(ntz) << ") in;\n";

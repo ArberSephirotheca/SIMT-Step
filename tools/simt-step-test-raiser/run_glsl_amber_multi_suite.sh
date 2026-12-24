@@ -4,7 +4,8 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT_DIR"
 
-OUT_ROOT="${OUT_ROOT:-$ROOT_DIR/amber-suite-runs}"
+RECONVERGENCE="${RECONVERGENCE:-maximal}"
+OUT_ROOT="${OUT_ROOT:-$ROOT_DIR/amber-suite-runs-$RECONVERGENCE}"
 SUBGROUP_WIDTH="${SUBGROUP_WIDTH:-32}"
 
 if [[ -z "${RAISER_BIN:-}" ]]; then
@@ -25,7 +26,9 @@ Generates GLSL Amber files from MLIR suites and writes:
   - <out-root>/summary.csv        (per-suite + overall counts)
 
 Environment:
-  OUT_ROOT        Root output directory (default: <repo>/amber-suite-runs)
+  RECONVERGENCE   maximal: declare MaximallyReconvergesKHR; none: declare no mode
+                  (default: maximal)
+  OUT_ROOT        Root output directory (default: <repo>/amber-suite-runs-<RECONVERGENCE>)
   RAISER_BIN      Path to simt-step-test-raiser (auto-detected from build/ or build-mac/)
   SUBGROUP_WIDTH  Selects the standard suites if no suite_dir is given (default: 32)
 EOF
@@ -40,6 +43,12 @@ if [[ -z "${RAISER_BIN:-}" || ! -x "$RAISER_BIN" ]]; then
   echo "error: raiser binary not found. Set RAISER_BIN or build simt-step-test-raiser." >&2
   exit 1
 fi
+
+case "$RECONVERGENCE" in
+  maximal) MODE_ARGS=(--maximal-reconvergence) ;;
+  none) MODE_ARGS=() ;;
+  *) echo "error: RECONVERGENCE must be maximal or none, got: $RECONVERGENCE" >&2; exit 1 ;;
+esac
 
 SUITES=()
 if [[ "$#" -gt 0 ]]; then
@@ -115,6 +124,7 @@ for suite_dir in "${SUITES[@]}"; do
       --mlir-to-glsl-amber
       --no-wrapper
       --no-f64
+      ${MODE_ARGS[@]+"${MODE_ARGS[@]}"}
       -o "$amber"
     )
     if [[ -f "$yaml" ]]; then

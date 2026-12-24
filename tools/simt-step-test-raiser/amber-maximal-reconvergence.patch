@@ -1,0 +1,121 @@
+Amber: add the feature ShaderMaximalReconvergenceFeaturesKHR.shaderMaximalReconvergence
+
+Applies to google/amber 3ae4ee2 (2026-12-22). Without it, Amber rejects the
+DEVICE_FEATURE line that simt-step-test-raiser --maximal-reconvergence writes.
+
+diff --git a/docs/amber_script.md b/docs/amber_script.md
+index cfcf659..b16fbc4 100644
+--- a/docs/amber_script.md
++++ b/docs/amber_script.md
+@@ -44,2 +44,3 @@ with:
+  * `CooperativeMatrixFeaturesKHR.cooperativeMatrix`
++ * `ShaderMaximalReconvergenceFeaturesKHR.shaderMaximalReconvergence`
+  * `ZeroInitializeWorkgroupMemoryFeatures.shaderZeroInitializeWorkgroupMemory`
+diff --git a/samples/config_helper_vulkan.cc b/samples/config_helper_vulkan.cc
+index c21655c..77373d8 100644
+--- a/samples/config_helper_vulkan.cc
++++ b/samples/config_helper_vulkan.cc
+@@ -90,2 +90,4 @@ const char kCooperativeMatrix[] =
+     "CooperativeMatrixFeaturesKHR.cooperativeMatrix";
++const char kMaximalReconvergence[] =
++    "ShaderMaximalReconvergenceFeaturesKHR.shaderMaximalReconvergence";
+ 
+@@ -918,2 +920,4 @@ amber::Result ConfigHelperVulkan::CheckVulkanPhysicalDeviceRequirements(
+       supports_.cooperative_matrix = true;
++    } else if (ext == VK_KHR_SHADER_MAXIMAL_RECONVERGENCE_EXTENSION_NAME) {
++      supports_.maximal_reconvergence = true;
+     } else if (ext == VK_KHR_VARIABLE_POINTERS_EXTENSION_NAME) {
+@@ -961,2 +965,4 @@ amber::Result ConfigHelperVulkan::CheckVulkanPhysicalDeviceRequirements(
+     VkPhysicalDeviceCooperativeMatrixFeaturesKHR cooperative_matrix_features{};
++    VkPhysicalDeviceShaderMaximalReconvergenceFeaturesKHR
++        maximal_reconvergence_features{};
+     VkPhysicalDeviceZeroInitializeWorkgroupMemoryFeaturesKHR
+@@ -1007,2 +1013,10 @@ amber::Result ConfigHelperVulkan::CheckVulkanPhysicalDeviceRequirements(
+ 
++    if (supports_.maximal_reconvergence) {
++      maximal_reconvergence_features.sType =
++          // NOLINTNEXTLINE(whitespace/line_length)
++          VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_MAXIMAL_RECONVERGENCE_FEATURES_KHR;
++      maximal_reconvergence_features.pNext = next_ptr;
++      next_ptr = &maximal_reconvergence_features;
++    }
++
+     zero_initialize_workgroup_memory_features.sType =
+@@ -1098,2 +1112,6 @@ amber::Result ConfigHelperVulkan::CheckVulkanPhysicalDeviceRequirements(
+     }
++    if (supports_.maximal_reconvergence) {
++      supports_.maximal_reconvergence =
++          maximal_reconvergence_features.shaderMaximalReconvergence;
++    }
+ 
+@@ -1123,2 +1141,5 @@ amber::Result ConfigHelperVulkan::CheckVulkanPhysicalDeviceRequirements(
+            cooperative_matrix_features.cooperativeMatrix == VK_FALSE) ||
++          (feature == kMaximalReconvergence &&
++           maximal_reconvergence_features.shaderMaximalReconvergence ==
++               VK_FALSE) ||
+           (feature ==
+@@ -1450,2 +1471,9 @@ amber::Result ConfigHelperVulkan::CreateDeviceWithFeatures2(
+       features_.cooperative_matrix.cooperativeMatrix = VK_TRUE;
++    } else if (feature == kMaximalReconvergence) {
++      init_feature(
++          supports_.maximal_reconvergence, features_.maximal_reconvergence,
++          // NOLINTNEXTLINE(whitespace/line_length)
++          VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_MAXIMAL_RECONVERGENCE_FEATURES_KHR,
++          VK_KHR_SHADER_MAXIMAL_RECONVERGENCE_EXTENSION_NAME);
++      features_.maximal_reconvergence.shaderMaximalReconvergence = VK_TRUE;
+     } else if (feature == kAccelerationStructure) {
+diff --git a/samples/config_helper_vulkan.h b/samples/config_helper_vulkan.h
+index 27054bb..6316356 100644
+--- a/samples/config_helper_vulkan.h
++++ b/samples/config_helper_vulkan.h
+@@ -126,2 +126,3 @@ class ConfigHelperVulkan : public ConfigHelperImpl {
+     bool cooperative_matrix = false;
++    bool maximal_reconvergence = false;
+     bool acceleration_structure = false;
+@@ -150,2 +151,4 @@ class ConfigHelperVulkan : public ConfigHelperImpl {
+     VkPhysicalDeviceCooperativeMatrixFeaturesKHR cooperative_matrix{};
++    VkPhysicalDeviceShaderMaximalReconvergenceFeaturesKHR
++        maximal_reconvergence{};
+     VkPhysicalDeviceAccelerationStructureFeaturesKHR acceleration_structure{};
+diff --git a/src/script.cc b/src/script.cc
+index cb7c617..591c006 100644
+--- a/src/script.cc
++++ b/src/script.cc
+@@ -143,2 +143,5 @@ bool Script::IsKnownFeature(const std::string& name) const {
+          name == "CooperativeMatrixFeaturesKHR.cooperativeMatrix" ||
++         name ==
++             "ShaderMaximalReconvergenceFeaturesKHR"
++             ".shaderMaximalReconvergence" ||
+          name == "RayTracingPipelineFeaturesKHR.rayTracingPipeline" ||
+diff --git a/src/vulkan/device.cc b/src/vulkan/device.cc
+index 793add3..06c9617 100644
+--- a/src/vulkan/device.cc
++++ b/src/vulkan/device.cc
+@@ -104,2 +104,4 @@ const char kCooperativeMatrix[] =
+     "CooperativeMatrixFeaturesKHR.cooperativeMatrix";
++const char kMaximalReconvergence[] =
++    "ShaderMaximalReconvergenceFeaturesKHR.shaderMaximalReconvergence";
+ 
+@@ -581,2 +583,4 @@ Result Device::Initialize(
+       nullptr;
++  VkPhysicalDeviceShaderMaximalReconvergenceFeaturesKHR*
++      maximal_reconvergence_ptrs = nullptr;
+   VkPhysicalDeviceAccelerationStructureFeaturesKHR*
+@@ -631,2 +635,8 @@ Result Device::Initialize(
+       // NOLINTNEXTLINE(whitespace/line_length)
++      case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_MAXIMAL_RECONVERGENCE_FEATURES_KHR:
++        maximal_reconvergence_ptrs =
++            static_cast<VkPhysicalDeviceShaderMaximalReconvergenceFeaturesKHR*>(
++                ptr);
++        break;
++      // NOLINTNEXTLINE(whitespace/line_length)
+       case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR:
+@@ -722,2 +732,8 @@ Result Device::Initialize(
+     }
++    if (feature == kMaximalReconvergence &&
++        (maximal_reconvergence_ptrs == nullptr ||
++         maximal_reconvergence_ptrs->shaderMaximalReconvergence != VK_TRUE)) {
++      return amber::Result(
++          "Maximal reconvergence requested but feature not returned");
++    }
+     if (feature == kAccelerationStructure) {

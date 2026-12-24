@@ -47,6 +47,8 @@ namespace simt::test_raiser {
         bool noWrapper;
         bool noI64;
         bool noSizeControl;
+        // Declare the SPIR-V execution mode MaximallyReconvergesKHR (GLSL only).
+        bool maximalReconvergence;
     };
 
     class BaseRaiser {

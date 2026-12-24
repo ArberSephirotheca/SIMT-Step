@@ -143,8 +143,13 @@ auto makeTranslateFunction(
     llvm::cl::opt<bool>& noInterpreter,
     llvm::cl::opt<bool>& noWrapper,
     llvm::cl::opt<bool>& noInt64,
-    llvm::cl::opt<bool>& noSizeControl){
-    return [&, func](Operation *op, raw_ostream &output) {
+    llvm::cl::opt<bool>& noSizeControl,
+    llvm::cl::opt<bool>& maximalReconvergence,
+    bool isGlsl = false){
+    return [&, func, isGlsl](Operation *op, raw_ostream &output) -> LogicalResult {
+                if (maximalReconvergence && !isGlsl)
+                    return op->emitError("--maximal-reconvergence needs --mlir-to-glsl-amber: "
+                                         "the other raisers do not write the execution mode");
                 int subgroupWidth;
                 if (failed(simt::test_raiser::getSubgroupWidth(op, subgroupWidth))) return failure();
                 std::vector<std::vector<int64_t>> expbuf = {};
@@ -159,7 +164,8 @@ auto makeTranslateFunction(
                     .noF64 = noFloat64,
                     .noWrapper = noWrapper,
                     .noI64 = noInt64,
-                    .noSizeControl = noSizeControl
+                    .noSizeControl = noSizeControl,
+                    .maximalReconvergence = maximalReconvergence
                 };
                 return func(op, output, props);
         };
@@ -197,6 +203,15 @@ int main(int argc, char** argv){
         llvm::cl::init(false)
     );
 
+    llvm::cl::opt<bool> maximalReconvergence(
+        "maximal-reconvergence",
+        llvm::cl::desc(
+            "Declare the SPIR-V execution mode MaximallyReconvergesKHR in GLSL. "
+            "Needs a device with VK_KHR_shader_maximal_reconvergence and an Amber "
+            "with amber-maximal-reconvergence.patch."),
+        llvm::cl::init(false)
+    );
+
     llvm::cl::opt<bool> noInterpreter(
         "no-interpreter",
         llvm::cl::desc(
@@ -215,7 +230,8 @@ int main(int argc, char** argv){
         "mlir-to-glsl-amber", "translate mlir to GLSL with Amber harness",
         makeTranslateFunction(
             simt::test_raiser::emitRaisedGLSL, 
-            bufferInitYaml, noFloat64, noInterpreter, noWrapper, noInt64, noSizeControl),
+            bufferInitYaml, noFloat64, noInterpreter, noWrapper, noInt64, noSizeControl, maximalReconvergence,
+            /*isGlsl=*/true),
         insertSimtDialects
     );
 
@@ -223,7 +239,7 @@ int main(int argc, char** argv){
         "mlir-to-cuda", "translate mlir to CUDA with a CUDA test harness",
         makeTranslateFunction(
             simt::test_raiser::emitRaisedCUDA, 
-            bufferInitYaml, noFloat64, noInterpreter, noWrapper, noInt64, noSizeControl),
+            bufferInitYaml, noFloat64, noInterpreter, noWrapper, noInt64, noSizeControl, maximalReconvergence),
         insertSimtDialects
     );
 
@@ -231,7 +247,7 @@ int main(int argc, char** argv){
         "mlir-to-hip", "translate mlir to HIP with a HIP test harness",
         makeTranslateFunction(
             simt::test_raiser::emitRaisedHIP, 
-            bufferInitYaml, noFloat64, noInterpreter, noWrapper, noInt64, noSizeControl),
+            bufferInitYaml, noFloat64, noInterpreter, noWrapper, noInt64, noSizeControl, maximalReconvergence),
         insertSimtDialects
     );
 
@@ -239,7 +255,7 @@ int main(int argc, char** argv){
         "mlir-to-hlsl-amber", "translate mlir to HLSL with a Amber test harness",
         makeTranslateFunction(
             simt::test_raiser::emitRaisedHLSLAmber, 
-            bufferInitYaml, noFloat64, noInterpreter, noWrapper, noInt64, noSizeControl),
+            bufferInitYaml, noFloat64, noInterpreter, noWrapper, noInt64, noSizeControl, maximalReconvergence),
         insertSimtDialects
     );
 
@@ -247,7 +263,7 @@ int main(int argc, char** argv){
         "mlir-to-hlsl-directx", "translate mlir to HLSL with a DirectX C++ test harness",
         makeTranslateFunction(
             simt::test_raiser::emitRaisedHLSL, 
-            bufferInitYaml, noFloat64, noInterpreter, noWrapper, noInt64, noSizeControl),
+            bufferInitYaml, noFloat64, noInterpreter, noWrapper, noInt64, noSizeControl, maximalReconvergence),
         insertSimtDialects
     );
 
@@ -255,7 +271,7 @@ int main(int argc, char** argv){
         "mlir-to-msl", "translate mlir to MSL with a Python-wrapped Metal test harness (or Objective-C++ harness with --no-wrapper)",
         makeTranslateFunction(
             simt::test_raiser::emitRaisedMSL,
-            bufferInitYaml, noFloat64, noInterpreter, noWrapper, noInt64, noSizeControl),
+            bufferInitYaml, noFloat64, noInterpreter, noWrapper, noInt64, noSizeControl, maximalReconvergence),
         insertSimtDialects
     );
 

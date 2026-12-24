@@ -135,6 +135,29 @@ error instead of a wrong result:
 `--no-sizecontrol` removes the Vulkan and DirectX requests, for a device that
 does not support them. Then nothing checks the width.
 
+### SPIR-V reconvergence mode
+
+SPIR-V promises full maximal reconvergence only to a shader that declares the
+execution mode `MaximallyReconvergesKHR`. Many shaders do not declare it, so
+measure both:
+
+- `--maximal-reconvergence` writes `[[maximally_reconverges]]` into the GLSL
+  shader. The device needs `VK_KHR_shader_maximal_reconvergence`. A mismatch is
+  an error of the device or its compiler.
+- Without the option, the shader declares no mode. A mismatch shows only that
+  the device does not give the guarantee without the mode.
+
+Only the GLSL raiser writes the mode; the other targets reject the option.
+
+Amber does not know the device feature yet. Apply the patch and build Amber with
+its own Vulkan headers; the headers of the system can be too old:
+
+```sh
+git -C amber apply "$PWD/tools/simt-step-test-raiser/amber-maximal-reconvergence.patch"
+cmake -S amber -B amber/build -DCMAKE_BUILD_TYPE=Release \
+  -DVulkan_INCLUDE_DIR="$PWD/amber/third_party/vulkan-headers/include"
+```
+
 ### Variables in the raised tests
 
 `simt-step-test-raiser` declares all variables at the start of a function. On an
@@ -434,12 +457,14 @@ To batch-generate `.amber` files (and pass/fail reports) across multiple suites:
 tools/simt-step-test-raiser/run_glsl_amber_multi_suite.sh
 ```
 
-As with the MSL script, no arguments means the standard suites.
+As with the MSL script, no arguments means the standard suites. The files declare
+the [SPIR-V reconvergence mode](#spir-v-reconvergence-mode); set
+`RECONVERGENCE=none` for files without it.
 
-Outputs:
-- `amber-suite-runs/report.csv` with one row per test (`suite,test,status,stage,...`).
-- `amber-suite-runs/summary.csv` with per-suite totals and an `ALL` row.
-- Generated Amber files under `amber-suite-runs/<suite>/amber/*.amber`.
+Outputs, in `amber-suite-runs-maximal` or `amber-suite-runs-none`:
+- `report.csv` with one row per test (`suite,test,status,stage,...`).
+- `summary.csv` with per-suite totals and an `ALL` row.
+- Generated Amber files under `<suite>/amber/*.amber`.
 - Exit code is non-zero if any generation fails.
 
 ## Fuzz generator presets

@@ -777,6 +777,10 @@ LogicalResult emitAmberHarness(
         b.os << "DEVICE_FEATURE Storage16BitFeatures.storageBuffer16BitAccess\n";
         b.os << "DEVICE_FEATURE Storage16BitFeatures.uniformAndStorageBuffer16BitAccess\n";
     }
+    if (props.maximalReconvergence) {
+        b.os << "DEVICE_EXTENSION VK_KHR_shader_maximal_reconvergence\n";
+        b.os << "DEVICE_FEATURE ShaderMaximalReconvergenceFeaturesKHR.shaderMaximalReconvergence\n";
+    }
     if (!props.noF64) b.os << "DEVICE_FEATURE shaderFloat64\n";
     if (!props.noI64) b.os << "DEVICE_FEATURE shaderInt64\n";
     // Vulkan allows a request for full subgroups only if the local size in x is
