@@ -314,6 +314,11 @@ int main(int argc, char **argv) {
         llvm::cl::desc("Probability in [0,1] to emit break/continue in loops; "
                        "negative uses default RNG coin"),
         llvm::cl::init(-1.0));
+    llvm::cl::opt<double> divergentExitRate(
+        "divergent-exit-rate",
+        llvm::cl::desc("Probability in [0,1] that a loop gets a break, continue, or "
+                       "return that only some threads take in an iteration"),
+        llvm::cl::init(0.0));
     llvm::cl::opt<bool> randomSchedule(
         "random-schedule",
         llvm::cl::desc("Randomize scheduler order"),
@@ -368,6 +373,10 @@ int main(int argc, char **argv) {
         llvm::errs() << "error: --break-continue-rate must be <= 1.0\n";
         return 1;
     }
+    if (divergentExitRate < 0.0 || divergentExitRate > 1.0) {
+        llvm::errs() << "error: --divergent-exit-rate must be in [0,1]\n";
+        return 1;
+    }
     if (postSwitchWaveOpRate > 1.0) {
         llvm::errs() << "error: --post-switch-wave-op-rate must be <= 1.0\n";
         return 1;
@@ -419,6 +428,7 @@ int main(int argc, char **argv) {
     cfg.helperMaxDepth = helperMaxDepth;
     cfg.helperMinControlOps = helperMinControlOps;
     cfg.breakContinueRate = breakContinueRate;
+    cfg.divergentExitRate = divergentExitRate;
     bool usePredicateBuffer = predicateBuffer || !predicateYaml.empty();
     cfg.predicateBuffer = usePredicateBuffer;
     cfg.predicateBufferArgIndex = 1;

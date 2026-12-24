@@ -31,6 +31,7 @@ struct GeneratorConfig {
     std::uint32_t helperMaxDepth = 3;
     std::uint32_t helperMinControlOps = 3;
     double breakContinueRate = -1.0; // < 0 => default RNG coin, [0,1] => rate
+    double divergentExitRate = 0.0; // probability in [0,1] that only some threads leave a loop iteration
     bool predicateBuffer = false;
     unsigned predicateBufferArgIndex = 1;
     std::vector<int64_t> *predicateValues = nullptr;

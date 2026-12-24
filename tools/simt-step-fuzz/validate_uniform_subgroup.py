@@ -9,13 +9,18 @@ CONTROL_RE = re.compile(r'"simt_step\.(if|loop|switch)"')
 SUBGROUP_COLLECTIVE_RE = re.compile(
     r'"simt_step\.(wave_all|wave_any|wave_ballot|wave_count_bits)"'
 )
+FUNCTION_RE = re.compile(r"\bfunc\.func\b")
+RETURN_RE = re.compile(r'"simt_step\.return"')
 
 
 def validate_uniform_subgroup_placement(text: str):
     violations = []
     control_depth = 0
+    some_threads_returned = False
 
     for lineno, line in enumerate(text.splitlines(), start=1):
+        if FUNCTION_RE.search(line):
+            some_threads_returned = False
         starts = 0
         for match in CONTROL_RE.finditer(line):
             if "({" in line[match.end() :]:
@@ -23,15 +28,15 @@ def validate_uniform_subgroup_placement(text: str):
         control_depth += starts
 
         op_match = SUBGROUP_COLLECTIVE_RE.search(line)
-        if op_match and control_depth > 0:
-            violations.append(
-                (
-                    lineno,
-                    op_match.group(1),
-                    control_depth,
-                    line.strip(),
-                )
+        if op_match and (control_depth > 0 or some_threads_returned):
+            reason = (
+                f"appears inside control depth {control_depth}"
+                if control_depth > 0
+                else "follows a return that only some threads take"
             )
+            violations.append((lineno, op_match.group(1), reason, line.strip()))
+        if RETURN_RE.search(line) and control_depth > 0:
+            some_threads_returned = True
 
         ends = line.count("})")
         control_depth -= ends
@@ -74,9 +79,9 @@ def main():
         f"uniform-subgroup validator failed for {source}:",
         file=sys.stderr,
     )
-    for lineno, op_name, depth, snippet in violations:
+    for lineno, op_name, reason, snippet in violations:
         print(
-            f"  line {lineno}: {op_name} appears inside control depth {depth}: {snippet}",
+            f"  line {lineno}: {op_name} {reason}: {snippet}",
             file=sys.stderr,
         )
     return 1

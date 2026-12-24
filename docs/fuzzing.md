@@ -71,6 +71,44 @@ draws with values from libc++, and `tools/simt-step-fuzz/check_suites.sh`
 regenerates the first 50 tests of each suite for the widths 16, 32, and 64 and
 compares them with `suites.sha256`; CI runs both on Linux.
 
+### Loops that threads leave in different iterations
+
+Both `aggressive` profiles set `--divergent-exit-rate=0.5`: half of the loops
+get an exit that a thread takes only in its own iteration.
+
+```c
+for (int i = 0; i < 4; ++i) {
+    if (i == tid % 3) {
+        out[tid] = count(true);
+        break;                      // or continue, or return
+    }
+    ...
+}
+```
+
+The exit iteration is `tid % k` or comes from the predicate buffer, and half of
+these loops have a constant bound. Without such an exit, threads leave a loop
+only at its condition, or all together at an unconditional `break` or
+`continue`.
+
+- The two switch suites count the participants in the exit path, in the rest of
+  the iteration, and after the loop.
+- The uniform suite counts only at places that the complete warp reaches: after
+  the loop, and after the call of a helper from which threads return early. It
+  has no early return from the kernel, because the returned threads would be
+  missing from every later count.
+
+`generate_tests.py` also compares the output buffer between the schedules for
+these suites (`--oracle-check-buffers`). The `divergent_exits` CTest compares the
+oracle with `lockstep_reference.py`, a second implementation of the reconvergence
+rule that shares no code with the interpreter.
+
+In a loop inside another loop, the output slot of a count depends only on the
+inner iteration, so a test checks the count of the last outer iteration.
+
+The suites before these exits come from commit `0cc2cb847`: run
+`generate_suites.sh` of that commit.
+
 The suites that were tracked up to commit `e3a0aafff` have no width in their
 names. Their tests launch 4 threads with subgroup width 8, which is not a
 complete warp. To repeat a run that used them, extract the files from history
@@ -101,8 +139,10 @@ does not support them. Then nothing checks the width.
 
 The original `--break-continue-rate` chooses an unconditional loop-body
 terminator at generation time. It does not generate a conditional exit where
-some threads leave an iteration while other threads continue. Use the opt-in
-`--exit-pattern` mode to cover these missing shapes:
+some threads leave an iteration while other threads continue.
+`--divergent-exit-rate` adds such exits to random programs, as in the
+[standard suites](#loops-that-threads-leave-in-different-iterations). The opt-in
+`--exit-pattern` mode generates small programs with one exit each:
 
 | Pattern | Generated behavior |
 | --- | --- |
@@ -229,6 +269,7 @@ be rejected.
 
 ### Control-flow features
 - `--break-continue-rate p`: probability in `[0,1]` to emit `break`/`continue` in loops.
+- `--divergent-exit-rate p`: probability in `[0,1]` that a loop gets a `break`, `continue`, or `return` that only some threads take in an iteration.
 - `--no-subgroup-in-switch`: do not emit subgroup ops inside switch cases (useful to isolate “switch reconvergence” from subgroup semantics).
 - `--post-switch-wave-op-rate p`: probability in `[0,1]` to emit a `wave_count_bits(true)` *immediately after* a `switch` (stresses reconvergence-after-switch).
 - `--non-uniform-helper-call-rate p`: probability in `[0,1]` to call `helper0` under a non-uniform `if` so wave ops inside the helper see the branch active mask.

@@ -47,6 +47,7 @@ struct BuildState {
     Value outWave;
     unsigned switchDepth = 0;
     unsigned divergenceDepth = 0;
+    bool someThreadsReturned = false;
 };
 
 struct DivergenceScope {
@@ -166,6 +167,7 @@ struct HelperBuildState {
     llvm::SmallVector<Value, 4> loopIters;
     unsigned switchDepth = 0;
     unsigned divergenceDepth = 0;
+    bool someThreadsReturned = false;
 };
 
 static Value buildHelperValue(OpBuilder &b, Location loc, HelperBuildState &st);
@@ -173,7 +175,8 @@ static Value buildHelperValue(OpBuilder &b, Location loc, HelperBuildState &st);
 static bool canEmitSubgroupCollective(const BuildState &st) {
     if (st.cfg.noSubgroupOpsInSwitch && st.switchDepth > 0)
         return false;
-    if (st.cfg.uniformSubgroupOnly && st.divergenceDepth > 0)
+    if (st.cfg.uniformSubgroupOnly &&
+        (st.divergenceDepth > 0 || st.someThreadsReturned))
         return false;
     return true;
 }
@@ -181,9 +184,56 @@ static bool canEmitSubgroupCollective(const BuildState &st) {
 static bool canEmitSubgroupCollective(const HelperBuildState &st) {
     if (st.cfg.noSubgroupOpsInSwitch && st.switchDepth > 0)
         return false;
-    if (st.cfg.uniformSubgroupOnly && st.divergenceDepth > 0)
+    if (st.cfg.uniformSubgroupOnly &&
+        (st.divergenceDepth > 0 || st.someThreadsReturned))
         return false;
     return true;
+}
+
+enum class LoopExit { Break, Continue, Return };
+
+static LoopExit pickLoopExit(RNG &rng, bool allowReturn) {
+    if (allowReturn && rng.pick(0, 3) == 0)
+        return LoopExit::Return;
+    return rng.coin() ? LoopExit::Break : LoopExit::Continue;
+}
+
+/// Returns the iteration in which a thread leaves, computed from its id. The
+/// condition then has no memory access that could hide the loop shape from a
+/// compiler.
+static Value makeExitIteration(OpBuilder &b, Location loc, RNG &rng,
+                               const GeneratorConfig &cfg, Value tid) {
+    int groups = rng.pick(2, std::max<int>(2, static_cast<int>(cfg.maxTripCount)));
+    return b.create<arith::RemSIOp>(loc, tid, makeI32(b, loc, groups));
+}
+
+/// Emits `if (iteration == exitIteration) { <count>; break | continue | return; }`,
+/// so that threads leave the same loop in different iterations. `carried` holds
+/// the loop values that the exit forwards. `emitCount` emits the participant
+/// count of the leaving threads, if the configuration allows one there.
+static void emitDivergentExit(OpBuilder &b, Location loc, LoopExit exit,
+                              Value iteration, Value exitIteration,
+                              ValueRange carried,
+                              llvm::function_ref<void(OpBuilder &)> emitCount) {
+    Value leaves = b.create<arith::CmpIOp>(loc, arith::CmpIPredicate::eq,
+                                           iteration, exitIteration);
+    auto branch = b.create<simt::dialect::IfOp>(loc, TypeRange{}, leaves,
+                                                /*withElseRegion=*/true);
+    Block &thenBlock = branch.getThenRegion().front();
+    thenBlock.getTerminator()->erase();
+    OpBuilder tb(&thenBlock, thenBlock.end());
+    emitCount(tb);
+    switch (exit) {
+    case LoopExit::Break:
+        tb.create<simt::dialect::BreakOp>(loc, carried);
+        break;
+    case LoopExit::Continue:
+        tb.create<simt::dialect::ContinueOp>(loc, carried);
+        break;
+    case LoopExit::Return:
+        tb.create<simt::dialect::ReturnOp>(loc);
+        break;
+    }
 }
 
 static Value emitHelperWaveCount(OpBuilder &b, Location loc, HelperBuildState &st) {
@@ -351,6 +401,8 @@ static Value buildHelperLoop(OpBuilder &b, Location loc, HelperBuildState &st,
                              unsigned depth, unsigned maxDepth) {
     st.controlOps++;
     int trip = std::max(1, st.rng.pick(1, static_cast<int>(st.cfg.maxTripCount)));
+    bool divergentExit = st.rng.chance(st.cfg.divergentExitRate);
+    bool constantBound = divergentExit && st.rng.coin();
 
     Value zero = makeI32(b, loc, 0);
     Value initI = makeI32(b, loc, 0);
@@ -375,7 +427,9 @@ static Value buildHelperLoop(OpBuilder &b, Location loc, HelperBuildState &st,
         Value idx = prep.getArgument(1);
         (void)acc;
         Value bound;
-        if (!st.predicateArgs.empty()) {
+        if (constantBound) {
+            bound = makeI32(pb, loc, static_cast<int>(st.cfg.maxTripCount));
+        } else if (!st.predicateArgs.empty()) {
             Value pred =
                 st.predicateArgs.size() > 1 ? st.predicateArgs[1] : st.predicateArgs[0];
             int maxTrip =
@@ -399,6 +453,22 @@ static Value buildHelperLoop(OpBuilder &b, Location loc, HelperBuildState &st,
         Value idx = body.getArgument(1);
 
         st.loopIters.push_back(idx);
+        if (divergentExit) {
+            LoopExit exit = pickLoopExit(st.rng, /*allowReturn=*/true);
+            Value exitIteration =
+                st.predicateArgs.size() > 1 && st.rng.coin()
+                    ? st.predicateArgs[1]
+                    : makeExitIteration(bb, loc, st.rng, st.cfg, st.tid);
+            Value next =
+                bb.create<arith::AddIOp>(loc, idx, makeI32(bb, loc, 1));
+            emitDivergentExit(bb, loc, exit, idx, exitIteration,
+                              ValueRange{body.getArgument(0), next},
+                              [&](OpBuilder &tb) {
+                                  if (canEmitSubgroupCollective(st))
+                                      emitHelperWaveCount(tb, loc, st);
+                              });
+            st.someThreadsReturned |= exit == LoopExit::Return;
+        }
         Value nextAcc = buildHelperPattern(bb, loc, st, depth + 1, maxDepth);
         st.loopIters.pop_back();
         Value one = makeI32(bb, loc, 1);
@@ -751,8 +821,12 @@ static Value buildLoop(OpBuilder &b, Location loc, BuildState &st, unsigned dept
     st.controlOps++;
     int trip = std::max(1, st.rng.pick(1, static_cast<int>(st.cfg.maxTripCount)));
     int lanes = std::max(1, static_cast<int>(st.cfg.numThreads[0]));
+    bool divergentExit = st.rng.chance(st.cfg.divergentExitRate);
+    // The short form of kernels, `for (i = 0; i < 4; ++i) if (...) break;`: no
+    // thread leaves at the loop condition before its exit iteration.
+    bool constantBound = divergentExit && st.rng.coin();
     int predicateBase = -1;
-    if (st.usePredicateBuffer) {
+    if (st.usePredicateBuffer && !constantBound) {
         int slotsPerLane = static_cast<int>(st.cfg.maxTripCount) + 1;
         predicateBase = allocPredicateSlots(st, lanes * slotsPerLane);
         int maxTrip = static_cast<int>(st.cfg.maxTripCount);
@@ -790,7 +864,10 @@ static Value buildLoop(OpBuilder &b, Location loc, BuildState &st, unsigned dept
         Value acc = prep.getArgument(0);
         Value idx = prep.getArgument(1);
         Value cond;
-        if (st.usePredicateBuffer) {
+        if (constantBound) {
+            Value bound = makeI32(pb, loc, static_cast<int>(st.cfg.maxTripCount));
+            cond = pb.create<arith::CmpIOp>(loc, arith::CmpIPredicate::slt, idx, bound);
+        } else if (st.usePredicateBuffer) {
             Value scaled = scaleIndexByLanes(pb, loc, idx, lanes);
             Value offset = pb.create<arith::AddIOp>(loc, scaled, st.tid);
             cond = loadPredicateBool(pb, loc, st, predicateBase, offset);
@@ -815,6 +892,27 @@ static Value buildLoop(OpBuilder &b, Location loc, BuildState &st, unsigned dept
         Value sum = bb.create<arith::AddIOp>(loc, acc, inner);
         Value one = makeI32(bb, loc, 1);
         Value nextIdx = bb.create<arith::AddIOp>(loc, idx, one);
+        if (divergentExit) {
+            // A kernel return removes threads from every later count, so the
+            // full-warp configuration cannot use it.
+            LoopExit exit = pickLoopExit(
+                st.rng, /*allowReturn=*/!st.cfg.uniformSubgroupOnly);
+            Value exitIteration;
+            if (st.usePredicateBuffer && st.rng.coin()) {
+                int base = allocPredicateSlots(st, lanes);
+                int groups = st.rng.pick(
+                    2, std::max<int>(2, static_cast<int>(st.cfg.maxTripCount)));
+                for (int lane = 0; st.predValues && lane < lanes; ++lane)
+                    (*st.predValues)[base + lane] = lane % groups;
+                exitIteration = loadPredicateI32(bb, loc, st, base, st.tid);
+            } else {
+                exitIteration = makeExitIteration(bb, loc, st.rng, st.cfg, st.tid);
+            }
+            emitDivergentExit(bb, loc, exit, idx, exitIteration,
+                              ValueRange{sum, nextIdx}, [&](OpBuilder &tb) {
+                                  emitWaveCount(tb, loc, st, Value(), idx);
+                              });
+        }
         if (!st.cfg.uniformSubgroupOnly)
             emitWaveCount(bb, loc, st, makeBool(bb, loc, true), idx);
         // Optionally emit a structured continue/break to exercise loop control.
@@ -1520,6 +1618,9 @@ createRicherRandomModule(mlir::MLIRContext &context,
                              /*depth=*/1, maxDepth);
         builder.setInsertionPointAfter(ifOp);
     }
+    // Observe that threads which left the helper early are together again.
+    if (cfg.divergentExitRate > 0.0)
+        emitWaveCount(builder, loc, st, Value());
 
     int roots = rng.pick(1, 3);
     for (int r = 0; r < roots; ++r) {

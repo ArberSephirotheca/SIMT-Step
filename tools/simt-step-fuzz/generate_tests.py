@@ -69,6 +69,12 @@ def main():
         help="Probability in [0,1] to emit break/continue in loops",
     )
     parser.add_argument(
+        "--divergent-exit-rate",
+        type=float,
+        default=None,
+        help="Probability in [0,1] that only some threads leave a loop iteration",
+    )
+    parser.add_argument(
         "--complex-helper",
         action="store_true",
         help="Generate a complex helper function with control flow and wave ops",
@@ -222,6 +228,7 @@ def main():
         elif args.profile == "aggressive":
             rate_defaults = {
                 "break_continue_rate": 0.3,
+                "divergent_exit_rate": 0.5,
                 "post_switch_wave_op_rate": 0.3,
                 "non_uniform_helper_call_rate": 0.3,
                 "helper_call_post_switch_rate": 0.3,
@@ -242,6 +249,7 @@ def main():
         else:  # aggressive-switch
             rate_defaults = {
                 "break_continue_rate": 0.3,
+                "divergent_exit_rate": 0.5,
                 "post_switch_wave_op_rate": 0.3,
                 "non_uniform_helper_call_rate": 0.3,
                 "helper_call_post_switch_rate": 0.3,
@@ -269,6 +277,9 @@ def main():
             if value:
                 setattr(args, key, True)
 
+    # Every thread writes only its own output slots, so the schedules must agree
+    # on the participant counts too, not only on the final lane states.
+    check_buffers = args.exit_pattern != "none" or bool(args.divergent_exit_rate)
     if args.trials < 2:
         parser.error("--trials must be >= 2 to enforce determinism")
     if args.collective_cf and args.sync_cf:
@@ -321,6 +332,8 @@ def main():
             cmd.append(f"--exit-pattern={args.exit_pattern}")
         if args.break_continue_rate is not None:
             cmd.append(f"--break-continue-rate={args.break_continue_rate}")
+        if args.divergent_exit_rate is not None:
+            cmd.append(f"--divergent-exit-rate={args.divergent_exit_rate}")
         if args.complex_helper:
             cmd.append("--complex-helper")
         if args.helper_subgroup_ids:
@@ -383,7 +396,7 @@ def main():
                 "--random-schedule",
             ]
             append_generation_options(validate_cmd)
-            if args.exit_pattern != "none":
+            if check_buffers:
                 validate_cmd.append("--oracle-check-buffers")
             if args.collective_cf:
                 validate_cmd.append("--collective-cf")
@@ -466,9 +479,12 @@ def main():
                 record["profile"] = args.profile
             if args.exit_pattern != "none":
                 record["exit_pattern"] = args.exit_pattern
+            if check_buffers:
                 record["oracle_check_buffers"] = True
             if args.break_continue_rate is not None:
                 record["break_continue_rate"] = args.break_continue_rate
+            if args.divergent_exit_rate is not None:
+                record["divergent_exit_rate"] = args.divergent_exit_rate
             if args.complex_helper:
                 record["complex_helper"] = True
             if args.helper_subgroup_ids:
